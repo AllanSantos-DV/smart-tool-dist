@@ -948,9 +948,9 @@ def check_browser_fetch():
     on disk is kept); the state file comes from the installer's browser step."""
     import browser_fetch_state
     record = browser_fetch_state.read_state()
-    if not record or record.get("state") not in ("failed", "degraded"):
+    if not record or record.get("state") not in ("critical", "degraded"):
         return []
-    failed = record["state"] == "failed"
+    failed = record["state"] == "critical"
     detail = (f"The Camoufox browser download {'failed and no browser is on disk' if failed else 'could not refresh; the build on disk is kept'}: "
               f"{record.get('reason', '')}")
     return [_finding(f"browser_fetch_{record['state']}", "error" if failed else "warn", "project", "Camoufox browser",

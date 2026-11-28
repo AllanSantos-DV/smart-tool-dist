@@ -24,7 +24,8 @@ def log(event, **fields):
 
 
 def write_state(state, reason="", next_action="", build=""):
-    """Records `state` ("ok", "degraded" or "failed") with what broke, what to do and the build in use."""
+    """Records `state` ("ok", "degraded" when the browser on disk keeps working,
+    "critical" when none is usable) with what broke, what to do and the build in use."""
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
     record = {"state": state, "reason": reason, "next_action": next_action, "build": build,
               "at": time.strftime("%Y-%m-%dT%H:%M:%S")}

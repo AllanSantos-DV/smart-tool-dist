@@ -118,7 +118,7 @@ def on_stop(payload, view_id=None):
 def _functions_now(root, paths, by_path, public):
     """Stamps of the functions of paths on disk: fn_id -> {path, public, has_docstring, signature, body, docstring}."""
     return {fn_id: {"path": path, "public": fn_id in public, "has_docstring": function["documented"],
-                    **doc_scope.function_stamps(source, function)}
+                    **doc_scope.function_stamps(source, function, path)}
             for path, source, function, fn_id in doc_scope.disk_functions(
                 root, [p for p in paths if doc_check.supported(p)], by_path)}
 

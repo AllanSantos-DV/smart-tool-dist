@@ -138,7 +138,9 @@ def _function_line(model, function, number):
     text = model.read(function["path"])
     lines = text.split("\n") if text else []
     name = function["name"].split("(", 1)[0].split(".")[-1].split("@")[0]
-    return 0 < number <= len(lines) and re.search(rf"\b{re.escape(name)}\b", lines[number - 1]) is not None
+    if name.startswith("<"):
+        return 0 < number <= len(lines)
+    return 0 < number <= len(lines) and re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", lines[number - 1]) is not None
 
 
 def claims_of(body):
@@ -429,7 +431,9 @@ class _Validation:
             if function is None:
                 check.fail(where, f"`{anchor}` is not a function of the code")
                 continue
-            reasons = [r for r, held in (("named main", function["name"].split(".")[-1] == "main"),
+            reasons = [r for r, held in (("named main", function["name"].split(".")[-1] == "main"
+                                          or function.get("entry") in ("main", "top-level")),
+                                         ("run by a string switch", anchor in model.dispatch),
                                          ("run by a __main__ block", anchor in launched),
                                          ("called by no code function", not model.callers_in_code(anchor)),
                                          (f"in the top layer {top}", top and model.layer_of.get(function["path"]) == top)) if held]

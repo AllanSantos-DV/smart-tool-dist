@@ -22,10 +22,13 @@ import project_identity
 import web_search_adapters
 import web_document_graph
 import code_graph_go
+import code_graph_csharp
+import code_graph_powershell
+import code_graph_process
 import document_text
 
-VERSION = 6
-SOURCE_EXTENSIONS = ('.py','.go','.mod','.java','.js','.jsx','.ts','.tsx','.mjs','.cjs','.mts','.cts','.json','.html','.htm','.css','.scss','.sass','.less','.md','.markdown')
+VERSION = 7
+SOURCE_EXTENSIONS = ('.py','.go','.mod','.java','.cs','.ps1','.psm1','.js','.jsx','.ts','.tsx','.mjs','.cjs','.mts','.cts','.json','.html','.htm','.css','.scss','.sass','.less','.md','.markdown')
 MAX_OVERLAY_BYTES = 5 * 1024 * 1024
 MAX_FILES = 3000
 MAX_TEXT = 24 * 1024 * 1024
@@ -312,19 +315,50 @@ def _analyze(path):
     return _analyze_sources(*_snapshot(path))
 
 
+def _guarded(analyzer,sources,*rest):
+    """Runs an in-process analyzer so one file it cannot handle does not take the other languages down.
+
+    Parameters: analyzer (callable) taking the sources dict first; rest the other arguments it takes.
+    Returns: the analyzer output. When it raises, each file is tried alone: files that raise are skipped and named in
+    'diagnostics' (path and error), the others are analyzed together again. When no single file is to blame, the
+    analyzer's own name is reported and its output is empty."""
+    try:
+        return analyzer(sources,*rest)
+    except Exception as exc:
+        failure=exc
+    name=getattr(analyzer,'__module__',None) or analyzer.__name__
+    skipped=[]
+    for path,text in sources.items():
+        try:
+            analyzer({path:text},*rest)
+        except Exception as exc:
+            skipped.append({'path':path,'reason':f'Analyzer {name} failed, file skipped ({type(exc).__name__}: {exc})'[:250]})
+    if not skipped:
+        return {'diagnostics':[{'path':name,'reason':f'Analyzer failed ({type(failure).__name__}: {failure})'[:250]}]}
+    bad={d['path'] for d in skipped}
+    try:
+        output=analyzer({p:t for p,t in sources.items() if p not in bad},*rest)
+    except Exception as exc:
+        return {'diagnostics':skipped+[{'path':name,'reason':f'Analyzer failed after skipping {len(bad)} file(s) ({type(exc).__name__}: {exc})'[:250]}]}
+    return {**output,'diagnostics':[*output.get('diagnostics',[]),*skipped]}
+
+
 def _analyze_sources(files,sources,diagnostics,files_left_out):
     """Analyzes the sources of one snapshot. `left_out` counts what the limits cut: files the snapshot never read
     (files_left_out), symbols and call or import occurrences each analyzer dropped at its own cap, and what the merged
     graph drops at the global caps (symbols past MAX_SYMBOLS, calls whose endpoint was dropped, relations past MAX_EDGES).
     The counts are lower bounds: what lies inside left-out files, and the calls made inside functions an analyzer
     dropped, are never seen and not counted."""
-    merged={'symbols':[],'dependencies':[],'calls':[],'unresolved':[],'diagnostics':diagnostics,'parsed':[]}
+    merged={'symbols':[],'dependencies':[],'calls':[],'unresolved':[],'diagnostics':diagnostics,'parsed':[],'entries':[],'registrations':[]}
     left_out={'files':files_left_out,'symbols':0,'edges':0}
     retryable=False
-    for output in (_python_graph(sources),_javascript_graph(sources,[f['path'] for f in files]),_java_graph(sources),code_graph_go.analyze(sources,ANALYZER_LIMITS),web_document_graph.analyze(sources,[f['path'] for f in files])):
+    paths=[f['path'] for f in files]
+    for output in (_guarded(_python_graph,sources),_javascript_graph(sources,paths),_java_graph(sources),_guarded(code_graph_go.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_csharp.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_powershell.analyze,sources,ANALYZER_LIMITS),_guarded(web_document_graph.analyze,sources,paths)):
         for key in merged:merged[key].extend(output.get(key,[]))
         for kind,count in output.get('left_out',{}).items():left_out[kind]+=count
         retryable |= output.get('retryable',False)
+    started=code_graph_process.analyze(sources,merged['symbols'])
+    merged['dependencies'].extend(started['dependencies']);merged['calls'].extend(started['calls'])
     kept_symbols=merged['symbols'][:MAX_SYMBOLS]
     left_out['symbols']+=len(merged['symbols'])-len(kept_symbols)
     by_id={sym['id']:sym for sym in kept_symbols}
@@ -344,7 +378,8 @@ def _analyze_sources(files,sources,diagnostics,files_left_out):
     left_out['edges']+=sum(r['count'] for r in deps[MAX_EDGES:])+sum(r['count'] for r in calls[MAX_EDGES:])
     supported=set(merged['parsed'])
     for file in files:file['analysis']='parsed' if file['path'] in supported else 'not_analyzed'
-    return {'files':files,'symbols':kept_symbols,
+    entries=[e for e in merged['entries'] if e['source'] in by_id]
+    return {'files':files,'symbols':kept_symbols,'entries':entries,'registrations':merged['registrations'],
             'dependencies':deps[:MAX_EDGES],'calls':calls[:MAX_EDGES],
             'unresolved':merged['unresolved'][:1000],'diagnostics':merged['diagnostics'],
             'truncated':any(left_out.values()),'left_out':left_out,'retryable':retryable,
@@ -564,7 +599,7 @@ def build(root,view_id=None,storage_id=None,file_path=None,background=False,shar
     data.update(views=inventory['views'],selected=inventory['selected'],current_view=inventory['current_view'],
                 message=inventory['message'],read_only=True,source='indexed_snapshot',generated_at=time.time(),
                 limits={'files':MAX_FILES,'symbols':MAX_SYMBOLS,'edges':MAX_EDGES,'display_nodes_default':120},
-                languages=['Java','Angular','Python','JavaScript','TypeScript','JSX','TSX','Go','HTML','CSS','Markdown'],cache_hit=was_cached)
+                languages=['Java','Angular','Python','JavaScript','TypeScript','JSX','TSX','Go','C#','PowerShell','HTML','CSS','Markdown'],cache_hit=was_cached)
     return _focus(data,file_path) if file_path else data
 
 

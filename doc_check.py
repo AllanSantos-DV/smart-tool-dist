@@ -13,7 +13,9 @@ import threading
 from collections import Counter, OrderedDict, defaultdict
 
 import code_graph
+import code_graph_csharp
 import code_graph_go
+import code_graph_powershell
 import index_profile
 import index_scope
 
@@ -21,7 +23,9 @@ PYTHON = (".py",)
 SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 JAVA = (".java",)
 GO = (".go",)
-SUPPORTED = PYTHON + SCRIPT + JAVA + GO
+CSHARP = (".cs",)
+POWERSHELL = (".ps1", ".psm1")
+SUPPORTED = PYTHON + SCRIPT + JAVA + GO + CSHARP + POWERSHELL
 GO_COMMON_METHODS = {"Error", "Read", "ServeHTTP", "String", "Write", "Unwrap"}
 GO_SORT_METHODS = {"Len", "Less", "Swap"}
 GO_ARTICLES = ("A ", "An ", "The ", "This ")
@@ -246,6 +250,41 @@ def _go_functions(path, source):
     return found
 
 
+_CSHARP_KINDS = {"constructor": "method", "operator": "method", "destructor": "method", "indexer": "method",
+                 "method": "method", "function": "function", "top-level": "function", "property": "property",
+                 "class": "class", "interface": "interface"}
+
+
+def _csharp_functions(source):
+    """C# declarations as CS1591 expects them documented: "required" for public types and members of public types
+    (an override inherits its documentation); the documentation is the `///` block above the declaration, attributes
+    in between. Namespaces are not listed."""
+    return [{"name": d["name"], "start": d["start"], "end": d["end"], "documented": bool(d["docstring"]),
+             "doc": d["doc"], "docstring": d["docstring"], "signature": d["signature"], "required": d["required"],
+             "kind": _CSHARP_KINDS[d["kind"]], "convention": "csharp", "entry": d["entry"]}
+            for d in code_graph_csharp.declarations(source) if d["kind"] != "namespace"]
+
+
+def _powershell_functions(source, symbols):
+    """PowerShell functions and the script itself, documented by their comment-based help (`<# .SYNOPSIS #>` above or
+    inside the function; the script's own block at its top). "required" for functions named Verb-Noun, the public
+    command shape PSScriptAnalyzer's PSProvideCommentHelp expects documented. A script without a help block still has
+    its entry when the code graph holds its `<script>` symbol (the script runs code of its own)."""
+    found = []
+    for d in code_graph_powershell.declarations(source):
+        script = d["kind"] == "script"
+        found.append({"name": d["name"], "start": d["start"], "end": d["end"], "documented": bool(d["docstring"]),
+                      "doc": _first_line(d["doc"] or ""), "docstring": d["docstring"] or "",
+                      "signature": d["signature"], "required": not script and "-" in d["name"],
+                      "kind": "function", "convention": "powershell", "entry": "script" if script else None})
+    runs = next((s for s in symbols or () if s["name"] == "<script>"), None)
+    if runs and not any(f["entry"] == "script" for f in found):
+        found.insert(0, {"name": "<script>", "start": runs["start_line"], "end": runs["end_line"],
+                         "documented": False, "doc": "", "docstring": "", "signature": "<script>()",
+                         "required": False, "kind": "function", "convention": "powershell", "entry": "script"})
+    return found
+
+
 def functions(path, source, symbols=None):
     """Functions of one file with start/end lines, documented flag, first doc line and normalized signature. symbols
     are the code graph symbols of that file when already known; otherwise the analyzer runs on source."""
@@ -257,6 +296,10 @@ def functions(path, source, symbols=None):
             return []
     if lower.endswith(GO):
         return _go_functions(path, source)
+    if lower.endswith(CSHARP):
+        return _csharp_functions(source)
+    if lower.endswith(POWERSHELL):
+        return _powershell_functions(source, symbols)
     if symbols is None:
         symbols = analyze(path, source)[0]
     return _braced_functions(path, source, symbols)
@@ -354,11 +397,14 @@ def coverage(root, include_tests=False, limit=30, view_id=None):
     documented) and those still missing, file by file, so an agent can document a project that started without it.
     Tests are left out unless include_tests."""
     data = code_graph.build_current(root, view_id)
-    profile = index_profile.current((index_scope.load_scope(root) or {}).get("profile"))
+    scope = index_scope.load_scope(root) or {}
+    profile = index_profile.current(scope.get("profile"))
+    docs_excluded = index_scope.docs_filter(scope)
     kinds = ("code", "test") if include_tests else ("code",)
     by_path = defaultdict(list)
     for symbol in data.get("symbols") or []:
-        if supported(symbol["path"]) and index_profile.kind(symbol["path"], profile) in kinds:
+        if supported(symbol["path"]) and index_profile.kind(symbol["path"], profile) in kinds \
+                and not docs_excluded(symbol["path"]):
             by_path[symbol["path"]].append(symbol)
     total, missing = 0, []
     for path in sorted(by_path):

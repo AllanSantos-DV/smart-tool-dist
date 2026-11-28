@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.90 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.91 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.90 install
+npx @allansantos-dev/smart-tool@0.9.91 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -311,7 +311,25 @@ Redirects) and Maintenance (Setup audit, Startup).
    `configuration`, `dependencies`, `adr`, `flows`, `features_tests`, `hotspots`, `coupling`, `dead_code`, `tour`,
    `glossary`, `index`). The history pages say so on the page when the folder has no readable git history. `index`
    keeps a short index of the documentation between `smart-tool:index` markers in an existing `AGENTS.md` or
-   `llms.txt`; it never creates the file and rewrites only the block.
+   `llms.txt`; it never creates the file and rewrites only the block. The `adr` page lists the decision records of
+   every folder named `adr`, `adrs`, `decisions` or `architecture-decisions` at any depth (dependency, hidden and
+   excluded folders are not walked).
+   C# (`.cs`) and PowerShell (`.ps1`, `.psm1`) are read by the same graph, `docs generate`, `check`, `validate` and
+   `entry_points` as the other languages, with no .NET or PowerShell installed; a process started by a literal name
+   (`Process.Start`, `subprocess.run`, `pwsh -File`) links the caller to the script it runs.
+   For C# and PowerShell, `risky_calls` also lists unsafe sinks (`Invoke-Expression` of a non-literal, inline `Add-Type`,
+   built `Process.Start` commands, `BinaryFormatter` deserialization, SQL built by concatenation),
+   `project_manage action=native_interop` lists the native-code surface (`DllImport`, `LibraryImport`, `ComImport`, CsWin32
+   names, `Add-Type`) with its callers, and `action=dotnet_projects` reads `.sln` and `.csproj` files and shows the edges
+   between projects, with the calls that cross a project without a `ProjectReference`. A call through an interface
+   resolves to the implementation registered with `AddSingleton<I, Impl>` (and the scoped and transient forms) when there
+   is exactly one, and `entry_points` lists the functions the framework starts (`BackgroundService.ExecuteAsync`,
+   `ServiceBase.OnStart`, `Application.OnStartup`).
+   Folders that hold the output of another tool stay searchable and are left out of the documentation with
+   `project_manage action=scope docs_exclude=["poc/design/*-gerada/**", "poc/painel/ui/**"]` (globs relative to the
+   project folder, `*` inside a name, `**` across folders, anchored to the project folder when they start with `./` or
+   hold a `/` and matching at any depth when they are a single name; omitted keeps the saved list, `[]` clears it): generate, check,
+   validate, `entry_points`, `action=docs` coverage and the `adr` page skip those files, and a malformed list, a `!` negation or an unclosed `[` fails loudly.
 
    **Impact of a change**: `project_manage action=pr_impact [base=main]` returns a Markdown report of the change set
    against `base` (default `HEAD`): the touched functions with their callers and the tests that reach them (the ones no
@@ -465,6 +483,19 @@ Redirects) and Maintenance (Setup audit, Startup).
    line that names a config file that `config.py` reads, or `DEFAULT_CONFIG`, and the keys of a json block that follows
    such a line) that `DEFAULT_CONFIG` does not have, each with file and line; it fails when no `config.py` holds a
    `DEFAULT_CONFIG` dict. It reads only and writes nothing.
+   `action=silent_handlers` (`limit`, `view_id`) lists the Python `except:`, `except Exception:` and `except BaseException:`
+   handlers whose body only passes, continues, returns None, holds `...` or a docstring, and the JavaScript and TypeScript
+   `catch` blocks that are empty or hold only a comment, each with file, line, kind and the enclosing function of the code
+   graph; a handler that re-raises, logs, calls anything or assigns an error value is not listed. A file that does not
+   parse is named in `unparsed`. It reads only and writes nothing.
+   `action=routes` (`limit`) lists the HTTP routes as method, path and handler with file and line: the Flask and FastAPI
+   decorators the entry points recognise, Spring mapping annotations (the class path is the prefix) and Express-style
+   `app.get('/x', handler)` calls; a path that is not a plain string literal is listed with a null path and the reason, never
+   guessed. A prefix given when a router is registered is not applied. It reads only and writes nothing.
+   `action=blocking_in_async` (`limit`) lists the calls that block the event loop inside a Python `async def` (`time.sleep`,
+   the `requests` verbs, `urllib.request.urlopen`, `subprocess.run`, `call`, `check_call` and `check_output`,
+   `open(...).read()` and `input()`) with file, line and the async function; a callable handed to `asyncio.to_thread` or
+   `run_in_executor`, a nested sync function and a lambda are not listed. It reads only and writes nothing.
    `action=web_sources` (`limit`) needs no project and reports the web search sources of the whole machine from the
    recent health log: per source the calls `ok`, `failed`, `rate_limited`, `captcha` and `paused` and the success rate
    (paused calls, which the quota held out, are not counted as misses), the keyless quota of Exa and Parallel (`used`,
@@ -760,7 +791,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.90 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.91 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

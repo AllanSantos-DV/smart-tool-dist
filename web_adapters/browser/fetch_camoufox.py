@@ -5,9 +5,12 @@ the sha256), its other requests get a timeout (requests passes None, which also 
 and progress is printed as plain lines (the rich bar stays invisible in a pipe). The download has a hard time limit,
 and its lifecycle (start, progress, completion, failure) goes to `browser-fetch.log`, the Windows notification and the
 state file the setup audit reads. A release lookup that fails (camoufox prints it and goes on) counts as a failed refresh. A failed refresh while a browser build is already on disk keeps that build and ends
-as "degraded"; with no build it fails. requests trusts only certifi's bundle, so on
-a network that inspects TLS with a corporate root CA its release lookups fail; the Windows certificate store is used
-instead (truststore), unless the user already set a CA bundle variable."""
+as "degraded"; with no build the state is "critical" and it fails. Failure, degraded and completion notices stay until
+dismissed. Each download attempt has a 60 second timeout and at most three retries follow the first try.
+SMART_TOOL_BROWSER_OFFLINE=1 skips the network and uses the copy on disk (unset, "", 0 and false leave it off, any other
+value stops with an error). requests trusts only certifi's bundle, so on a network that inspects TLS with a corporate
+root CA its release lookups fail; the Windows certificate store is used instead (truststore), unless the user already
+set a CA bundle variable."""
 import os
 import sys
 import time
@@ -27,6 +30,7 @@ import toast_notice
 
 TIMEOUT_S = (30, 60)
 TOTAL_TIMEOUT_S = 45 * 60
+OFFLINE_VARIABLE = "SMART_TOOL_BROWSER_OFFLINE"
 CA_VARIABLES = ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE")
 REPORT_EVERY_MB = 50
 _update = camoufox_cli.CamoufoxUpdate.update
@@ -36,10 +40,11 @@ failures = []
 _download = {"started_at": None, "deadline": None}
 
 
-def _notify(tag, title, lines):
-    """Windows toast for a download event; a refused toast is logged and never stops the download."""
+def _notify(tag, title, lines, persistent=False):
+    """Windows toast for a download event, kept on screen until dismissed when `persistent`; a refused toast is logged
+    and never stops the download."""
     try:
-        toast_notice.show(title, lines, [], tag=tag)
+        toast_notice.show(title, lines, [], tag=tag, persistent=persistent)
     except Exception as exc:
         fetch_state.log("notification_failed", tag=tag, error=f"{type(exc).__name__}: {exc}")
 
@@ -122,7 +127,7 @@ def require_installed():
     except FileNotFoundError as exc:
         reason = f"the browser is not on disk ({exc})"
         next_action = i18n.t("Run the Smart Tool update with a network connection: it downloads the browser.")
-        fetch_state.write_state("failed", reason, next_action)
+        fetch_state.write_state("critical", reason, next_action)
         fetch_state.log("failed", reason=reason, next=next_action)
         sys.exit(f"Camoufox browser not on disk: {exc}. {next_action}")
 
@@ -137,15 +142,23 @@ def _report_failure(exc):
         next_action = i18n.t("The browser already on disk is used; the next update looks for a newer one again.")
         fetch_state.write_state("degraded", reason, next_action, build)
         fetch_state.log("degraded", reason=reason, build=build, next=next_action)
-        _notify("browser-fetch-degraded", i18n.t("Smart Tool kept its current browser"), [reason[:160], next_action])
+        _notify("browser-fetch-degraded", i18n.t("Smart Tool kept its current browser"), [reason[:160], next_action],
+                persistent=True)
         print(f"Camoufox not refreshed ({reason}); using {build}: {copy}", flush=True)
         return
     next_action = i18n.t("Check the internet connection and run the Smart Tool update again; web searches that need "
                          "the browser stay off until then.")
-    fetch_state.write_state("failed", reason, next_action)
-    fetch_state.log("failed", reason=reason, next=next_action)
-    _notify("browser-fetch-failed", i18n.t("Smart Tool could not download its browser"), [reason[:160], next_action])
+    _record_critical(reason, next_action)
     sys.exit(f"Camoufox download failed: {reason}")
+
+
+def _record_critical(reason, next_action):
+    """Writes the critical state and the log line of a fetch that cannot go on and shows the notice that stays until
+    dismissed."""
+    fetch_state.write_state("critical", reason, next_action)
+    fetch_state.log("failed", reason=reason, next=next_action)
+    _notify("browser-fetch-failed", i18n.t("Smart Tool could not download its browser"), [reason[:160], next_action],
+            persistent=True)
 
 
 def trust_system_certificates():
@@ -158,7 +171,40 @@ def trust_system_certificates():
     return True
 
 
+def _offline():
+    """Ends the run on the copy already on disk, without a single request, when SMART_TOOL_BROWSER_OFFLINE is set:
+    "degraded" naming the copy, or critical when there is none."""
+    copy = _installed_or_none()
+    if not copy:
+        return _report_failure(RuntimeError("SMART_TOOL_BROWSER_OFFLINE is set and no browser copy is on disk"))
+    build = pkgman.installed_verstr()
+    next_action = i18n.t("Unset SMART_TOOL_BROWSER_OFFLINE and run the update online to look for a newer browser.")
+    reason = "SMART_TOOL_BROWSER_OFFLINE is set; no request was made"
+    fetch_state.write_state("degraded", reason, next_action, build)
+    fetch_state.log("offline", copy=str(copy), build=build, next=next_action)
+    _notify("browser-fetch-degraded", i18n.t("Smart Tool kept its current browser"), [reason, next_action],
+            persistent=True)
+    print(f"Camoufox offline mode; using {build}: {copy}", flush=True)
+
+
+def _offline_requested():
+    """Whether SMART_TOOL_BROWSER_OFFLINE asks for offline mode: "1" does, unset, "", "0" and "false" do not.
+
+    Raises: SystemExit for any other value, which would otherwise silently pick a mode; the critical state, the log and
+    the persistent notice name the variable and the accepted values first."""
+    value = os.environ.get(OFFLINE_VARIABLE, "")
+    if value not in ("1", "", "0", "false"):
+        message = (f'{OFFLINE_VARIABLE} is {value!r}: use "1" for offline mode, or leave it unset, "", "0" or "false" '
+                   "to look for a newer browser online.")
+        _record_critical(message, i18n.t("Unset SMART_TOOL_BROWSER_OFFLINE and run the update online to look for a "
+                                         "newer browser."))
+        sys.exit(message)
+    return value == "1"
+
+
 def main():
+    if _offline_requested():
+        return _offline()
     trust_system_certificates()
     requests.get = _get_with_timeout
     pkgman.webdl = _ranged_webdl
@@ -178,7 +224,7 @@ def main():
     if _download["started_at"] is not None:
         seconds = round(time.monotonic() - _download["started_at"])
         fetch_state.log("done", build=build, seconds=seconds)
-        _notify("browser-fetch-done", i18n.t("Smart Tool browser is ready"), [build])
+        _notify("browser-fetch-done", i18n.t("Smart Tool browser is ready"), [build], persistent=True)
     print(f"Camoufox {build} ready: {executable}", flush=True)
 
 

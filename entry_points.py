@@ -22,7 +22,11 @@ ROUTE = re.compile(r"^[ \t]*(?:" + "|".join(re.escape(a) for name, _words, annot
 
 RULE = ("kind `__main__` is a function a `__main__` block of a Python file runs; `__main__ block` is a block that runs no "
         "function of the project (the script itself); `main` is a function named main; `layer` is a public function of the "
-        "highest declared layer; `root` is, when no layers are declared, a public function no code calls whose flow reaches "
+        "highest declared layer; `top-level` is the top-level statements of a C# file and `script` a PowerShell script no code "
+        "calls; `host` is a function a host framework invokes (C# `BackgroundService.ExecuteAsync`, `IHostedService` "
+        "`StartAsync`/`StopAsync`, `ServiceBase.OnStart`/`OnStop`, `Application.OnStartup`/`OnExit`, `Form.OnLoad`); "
+        "`dispatch` is a function a string `switch` runs (`strings` lists the strings, the way a panel receives an "
+        "operation by name); `root` is, when no layers are declared, a public function no code calls whose flow reaches "
         "at least 3 others; `route` is a function with a route or controller annotation (the entry annotations of `layers`: "
         "Spring, JAX-RS, Flask, FastAPI) on or above its definition; `package.json main` and `package.json bin` are the files "
         "a manifest declares. `flow` is the number of code functions reached from the entry through static calls (6 hops, up "
@@ -50,10 +54,17 @@ def _routed(function, lines):
     return False
 
 
+def _hosted(model):
+    """The anchors of the functions the graph records as invoked by a host framework (entries of kind `host`)."""
+    return {model.anchor_of[entry["source"]] for entry in model.graph.get("entries") or []
+            if entry.get("kind") == "host" and entry["source"] in model.anchor_of}
+
+
 def _function_rows(model):
-    """The entry-point functions of the model with their kind, in file and line order: those `doc_scope` names plus every
-    function that carries a route annotation."""
-    launched, entries = set(model.launched()), set(model.entry_points())
+    """The entry-point functions of the model with their kind, in file and line order: those `doc_scope` names, the
+    functions a host framework invokes and every function that carries a route annotation."""
+    hosted = _hosted(model)
+    launched, entries = set(model.launched()), set(model.entry_points()) | hosted
     top = model.rule.layers[0]["name"] if model.rule else None
     rows = []
     for anchor, function in sorted(model.function_of.items(), key=lambda item: (item[1]["path"], item[1]["start"])):
@@ -66,14 +77,22 @@ def _function_rows(model):
             continue
         elif anchor in launched:
             kind = "__main__"
-        elif function["name"].split(".")[-1] == "main":
+        elif function.get("entry") == "top-level":
+            kind = "top-level"
+        elif function.get("entry") == "script":
+            kind = "script"
+        elif function["name"].split(".")[-1] == "main" or function.get("entry") == "main":
             kind = "main"
+        elif anchor in hosted:
+            kind = "host"
+        elif anchor in model.dispatch:
+            kind = "dispatch"
         elif top and function["required"] and model.layer_of[function["path"]] == top:
             kind = "layer"
         else:
             kind = "root"
         rows.append({"kind": kind, "name": function["name"], "path": function["path"], "line": function["start"],
-                     "anchor": anchor})
+                     "anchor": anchor, **({"strings": sorted(set(model.dispatch[anchor]))} if kind == "dispatch" else {})})
     return rows
 
 

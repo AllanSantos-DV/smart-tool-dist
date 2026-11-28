@@ -33,7 +33,7 @@ _TEMPORARY = re.compile(r".+" + re.escape(atomic_io.TMP_SUFFIX) + r"[0-9a-f]{32}
 _VIEW_INDEX = re.compile(r"([0-9a-f]{16})(?:\.v-[0-9a-f]{16})?\.sqlite3")
 _SCOPE_FILE = re.compile(r"([0-9a-f]{16})(?:\.v-[0-9a-f]{16})?\.scope\.json")
 REGISTRATION_KEYS = ("watch", "paused", "enabled", "update_mode", "created_at", "last_indexed")
-SCOPE_KEYS = ("include", "exclude", "user_exclude", "manual")
+SCOPE_KEYS = ("include", "exclude", "user_exclude", "docs_exclude", "manual")
 
 
 def _remove(path, report):

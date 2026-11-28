@@ -1,0 +1,142 @@
+"""Error handlers that swallow the error, with file, line and the enclosing function of the code graph: in Python a broad
+`except:`, `except Exception:` or `except BaseException:` whose body only passes, continues, returns None, holds `...` or a
+docstring, and in JavaScript and TypeScript a `catch` block that is empty or holds only a comment.
+
+A comment does not make a swallowed error handled, so a comment-only block is listed although ESLint's `no-empty` accepts
+it. A handler that re-raises, logs, calls anything or assigns or returns an error value is not listed. Python is read from
+its syntax tree and the other languages from the token stream of `script_tokens`, so strings and comments never match; a file
+that cannot be read is named in `unparsed` and never read by pattern. The source text is never returned. Nothing is written.
+"""
+import ast
+
+import code_graph
+import code_normalize
+import risky_calls
+import script_tokens
+import stack_trace
+
+DEFAULT_LIMIT = risky_calls.DEFAULT_LIMIT
+PYTHON = risky_calls.PYTHON
+SCRIPT = code_normalize.SCRIPT
+NOTE = ("Listed: a Python `except:`, `except Exception:` or `except BaseException:` (alone or in a tuple) whose body is only "
+        "`pass`, `continue`, `return` or `return None`, `...` or a docstring (kind `pass`, `continue`, `return None`, "
+        "`ellipsis` or `docstring`, the last statement deciding), and a JavaScript or TypeScript `catch` block with nothing "
+        "in it (kind `empty`) or only a comment (kind `comment`; ESLint's no-empty accepts it, a swallowed error is still "
+        "swallowed). Not listed: a handler that re-raises, logs, calls anything, or assigns or returns an error value, a "
+        "Python handler of a narrow exception (`except KeyError:`), a promise `.catch(...)`, a method or property named "
+        "`catch` and a `catch` in a string or comment. `function` is the innermost function or class of the code graph that holds the line, None at module level. "
+        "Files under tests folders and test-named files are skipped unless they are the only code, and so are node_modules, "
+        "vendor, third_party and .min. files.")
+
+_BROAD = {"Exception", "BaseException"}
+
+
+def _broad(handler):
+    """Whether an except clause catches everything: no type, Exception, BaseException, or a tuple holding one of them."""
+    caught = handler.type
+    if caught is None:
+        return True
+    names = caught.elts if isinstance(caught, ast.Tuple) else [caught]
+    return any(isinstance(name, ast.Name) and name.id in _BROAD for name in names)
+
+
+def _silent_kind(statement):
+    """What a statement of a handler body does when it swallows the error, or None when it does anything else."""
+    if isinstance(statement, ast.Pass):
+        return "pass"
+    if isinstance(statement, ast.Continue):
+        return "continue"
+    if isinstance(statement, ast.Return) and (statement.value is None
+                                              or isinstance(statement.value, ast.Constant) and statement.value.value is None):
+        return "return None"
+    if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+        return "ellipsis" if statement.value.value is Ellipsis else "docstring" if isinstance(statement.value.value, str) else None
+    return None
+
+
+def _python(text):
+    """The (line, kind) of the silent handlers of a Python file, in line order.
+
+    Raises: SyntaxError, ValueError or RecursionError when the file does not parse.
+    """
+    tree = risky_calls.parse_python(text)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler) and _broad(node):
+            kinds = [_silent_kind(statement) for statement in node.body]
+            if all(kinds):
+                found.append((node.lineno, kinds[-1]))
+    return sorted(found)
+
+
+def _script(path, text):
+    """The (line, kind) of the empty or comment-only catch blocks of a JavaScript or TypeScript file, in line order.
+
+    Raises: ValueError when the scanner does not reach the end of the text or a catch block never closes.
+    """
+    found = script_tokens.tokens(path, text)
+    closing = script_tokens.pairs(found)
+    openers = {stop: start for start, stop in closing.items()}
+    rows = []
+    for index, token in enumerate(found):
+        block = openers.get(index - 1)
+        if token.text != "catch" or not block or found[block - 1].text != "try":
+            continue
+        after = index + 1
+        if after < len(found) and found[after].text == "(":
+            if after not in closing:
+                raise ValueError(f"the parenthesis of the catch at line {token.line} never closes")
+            after = closing[after] + 1
+        if after >= len(found) or found[after].text != "{":
+            continue
+        if after not in closing:
+            raise ValueError(f"the catch block at line {token.line} never closes")
+        if closing[after] == after + 1:
+            between = text[found[after].end:found[after + 1].start]
+            rows.append((token.line, "comment" if between.strip() else "empty"))
+    return rows
+
+
+def _scan_file(rel, text):
+    """The (line, kind) of the silent handlers of a file, read by the reader of its language."""
+    return _python(text) if rel.lower().endswith(PYTHON) else _script(rel, text)
+
+
+def report(root, view_id=None, limit=DEFAULT_LIMIT):
+    """The error handlers of the tracked Python, JavaScript and TypeScript files that swallow the error.
+
+    Parameters: root (str) project folder, a git repository; view_id (str or None) index view; limit (int) findings returned.
+    Returns: dict {"findings": [{"path", "line", "function": "path::name" of the innermost function or class of the code
+    graph that holds the handler, None when none does, "kind"}] in file and line order, "total": int, "by_kind": {kind:
+    count}, "files_checked": int, "files_skipped": int (not readable text), "tests_skipped": int (test files left out
+    because other code exists), "unparsed": [{"path", "why"}], "note": str}.
+    Raises: ValueError when the code graph is empty or git cannot list the folder.
+    """
+    data = code_graph.build_current(root, view_id, shared=True)
+    if not data.get("symbols"):
+        raise ValueError(f"The code graph of {root} is empty: index the project first (project_manage action=index).")
+    by_path = {}
+    for symbol in data["symbols"]:
+        by_path.setdefault(symbol["path"], []).append(symbol)
+    chosen, left_out, skipped = risky_calls.tracked_code(root, PYTHON + SCRIPT)
+    findings, unparsed = [], []
+    for rel, text in chosen:
+        try:
+            rows = _scan_file(rel, text)
+        except (SyntaxError, ValueError, RecursionError) as error:
+            where = f" at line {error.lineno}" if getattr(error, "lineno", None) else f": {error}"
+            unparsed.append({"path": rel, "why": type(error).__name__ + where})
+            continue
+        for line, kind in rows:
+            holder = stack_trace._enclosing(by_path, [rel], line)
+            findings.append({"path": rel, "line": line, "function": f"{holder['path']}::{holder['name']}" if holder else None,
+                             "kind": kind})
+    by_kind = {}
+    for item in findings:
+        by_kind[item["kind"]] = by_kind.get(item["kind"], 0) + 1
+    note = NOTE
+    if data.get("truncated"):
+        note += f" {code_graph.left_out_sentence(data)} A handler in a file beyond the cut has no function."
+    return {"findings": findings[:limit], "total": len(findings), "by_kind": by_kind,
+            "files_checked": len(chosen) - len(unparsed), "files_skipped": skipped, "tests_skipped": left_out,
+            "unparsed": unparsed, "note": note}

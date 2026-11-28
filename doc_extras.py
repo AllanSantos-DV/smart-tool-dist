@@ -27,12 +27,15 @@ import atomic_io
 import config
 import doc_insights
 import doc_scope
+import index_scope
+import project_identity
 
 EXTRAS_DIR = "extras"
 INDEX_START = "<!-- smart-tool:index:start -->"
 INDEX_END = "<!-- smart-tool:index:end -->"
 INDEX_FILES = ("AGENTS.md", "llms.txt")
 ADR_DIRS = ("docs/adr", "docs/decisions", "docs/scope/adr")
+ADR_NAMES = ("adr", "adrs", "decisions", "architecture-decisions")
 MAX_ENTRIES = 100
 MAX_SEQUENCES = 40
 MAX_MESSAGES = 25
@@ -298,17 +301,58 @@ def _dependencies(model):
     return _done(lines)
 
 
+def _on_disk(root, rel):
+    """rel with every component spelled as the folder is named on disk, or None when it does not exist.
+
+    A case-insensitive filesystem opens `docs/adr` for a folder named `docs/ADR`; the exact name keeps the folder from
+    being listed again under the spelling the name walk finds.
+    """
+    current, parts = root, []
+    for part in rel.split("/"):
+        try:
+            names = os.listdir(current)
+        except OSError:
+            return None
+        real = part if part in names else next((name for name in names if name.casefold() == part.casefold()), None)
+        if real is None:
+            return None
+        parts.append(real)
+        current = os.path.join(current, real)
+    return "/".join(parts)
+
+
+def _decision_folders(model):
+    """Project-relative folders that hold decision records: ADR_DIRS, then every folder named in ADR_NAMES at any depth
+    that the index scope's exclusions, the hidden-folder rule, `.gitignore` and `docs_exclude` leave in."""
+    keep = index_scope.scope_filter({**model.scope, "include": ["*"]}, model.root)
+    found = [real for real in (_on_disk(model.root, rel) for rel in ADR_DIRS) if real]
+    for current, dirs, _files in os.walk(model.root):
+        parent = os.path.relpath(current, model.root).replace(os.sep, "/")
+        rels = {name: name if parent == "." else f"{parent}/{name}" for name in dirs}
+        dirs[:] = sorted(name for name, rel in rels.items() if keep(rel) and not model.docs_excluded(rel)
+                         and project_identity.within_root(model.root, os.path.join(current, name)))
+        found += [rels[name] for name in dirs if name.casefold() in ADR_NAMES and rels[name] not in found]
+    return found
+
+
 def _decisions(model):
     """Markdown files of decision records already in the project (outside the generated ones): (path, title, status)."""
     found = []
-    for folder in ADR_DIRS:
-        for path in sorted(glob.glob(os.path.join(model.root, folder, "*.md"))):
-            text = _source(model.root, os.path.relpath(path, model.root).replace(os.sep, "/"))
+    for folder in _decision_folders(model):
+        try:
+            names = sorted(name for name in os.listdir(os.path.join(model.root, folder))
+                           if name.lower().endswith(".md") and not name.startswith("."))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(model.root, folder, name)
+            rel = f"{folder}/{name}"
+            text = None if model.docs_excluded(rel) else _source(model.root, rel)
             if text is None or text.startswith(doc_scope.GENERATED):
                 continue
             title = next((l.lstrip("# ").strip() for l in text.splitlines() if l.startswith("#")), os.path.basename(path))
             status = _ADR_STATUS.search(text)
-            found.append((os.path.relpath(path, model.root).replace(os.sep, "/"), title, status.group(1).strip() if status else "-"))
+            found.append((rel, title, status.group(1).strip() if status else "-"))
     return found
 
 
@@ -322,7 +366,8 @@ def _adr(model, commits, note):
         lines += ["| Record | Status |", "|---|---|"]
         lines += [f"| [{title}](<{posixpath.relpath(path, here)}>) | {status} |" for path, title, status in records]
     else:
-        lines += ["No record yet in " + ", ".join(f"`{d}`" for d in ADR_DIRS) + "."]
+        lines += ["No record yet in " + ", ".join(f"`{d}`" for d in ADR_DIRS)
+                  + f" or any folder named {', '.join(f'`{n}`' for n in ADR_NAMES)}."]
     lines += ["", "## Template", "", "Copy it to a new file named `NNNN-title.md` in `docs/adr`; this page is regenerated "
               "and lists what that folder holds.", "", "```markdown", ADR_TEMPLATE, "```"]
     return _done(lines + doc_insights.adr_section(commits, note))

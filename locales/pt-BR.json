@@ -5,6 +5,7 @@
   "could not refresh; the build on disk is kept": "não conseguiu atualizar; a versão que está no disco foi mantida",
   "Check the internet connection and run the Smart Tool update again; web searches that need the browser stay off until then.": "Confira a conexão com a internet e rode a atualização do Smart Tool de novo; as buscas na web que precisam do navegador ficam desligadas até lá.",
   "The browser already on disk is used; the next update looks for a newer one again.": "O navegador que já está no disco continua em uso; a próxima atualização procura uma versão mais nova de novo.",
+  "Unset SMART_TOOL_BROWSER_OFFLINE and run the update online to look for a newer browser.": "Remova SMART_TOOL_BROWSER_OFFLINE e rode a atualização com internet para procurar um navegador mais novo.",
   "Smart Tool could not download its browser": "O Smart Tool não conseguiu baixar o navegador",
   "Smart Tool is downloading its browser": "O Smart Tool está baixando o navegador",
   "Run the Smart Tool update with a network connection: it downloads the browser.": "Rode a atualização do Smart Tool com conexão de rede: ela baixa o navegador.",

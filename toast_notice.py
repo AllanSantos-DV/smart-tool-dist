@@ -76,14 +76,18 @@ def action_uri(action, **params):
     return f"{PROTOCOL}:{action}" + (f"?{query}" if query else "")
 
 
-def toast_xml(title, lines, buttons):
+def toast_xml(title, lines, buttons, persistent=False):
     """`buttons` is a list of (label, uri); each one launches its protocol link and closes the toast. An empty list
-    gives a toast without an actions element."""
+    gives a toast without an actions element. `persistent` makes a reminder toast that stays until dismissed, with the
+    system Dismiss button Windows requires for that scenario."""
     text = "".join(f"<text>{escape(line)}</text>" for line in [title, *lines])
     actions = "".join(
         f'<action content={quoteattr(label)} arguments={quoteattr(uri)} activationType="protocol"/>'
         for label, uri in buttons)
-    return (f'<toast><visual><binding template="ToastGeneric">{text}</binding></visual>'
+    if persistent:
+        actions += '<action content="Dismiss" arguments="dismiss" activationType="system"/>'
+    scenario = ' scenario="reminder"' if persistent else ''
+    return (f'<toast{scenario}><visual><binding template="ToastGeneric">{text}</binding></visual>'
             + (f'<actions>{actions}</actions>' if actions else '') + '</toast>')
 
 
@@ -96,13 +100,13 @@ def _fit_tag(tag):
     return tag[:TAG_MAX - len(digest) - 1] + "~" + digest
 
 
-def show(title, lines, buttons, tag=None):
+def show(title, lines, buttons, tag=None, persistent=False):
     """Shows the toast; raises RuntimeError with PowerShell's message when Windows refuses it."""
     if sys.platform != "win32":
         raise RuntimeError("Toast notifications are only available on Windows.")
     register()
     script = base64.b64encode(_SHOW_SCRIPT.encode("utf-16-le")).decode("ascii")
-    env = {**os.environ, "SMART_TOOL_TOAST_XML": toast_xml(title, lines, buttons),
+    env = {**os.environ, "SMART_TOOL_TOAST_XML": toast_xml(title, lines, buttons, persistent),
            "SMART_TOOL_TOAST_APPID": APP_ID, "SMART_TOOL_TOAST_TAG": _fit_tag(tag or "")}
     done = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", script],

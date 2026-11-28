@@ -20,6 +20,7 @@ where a function is documented."""
 import hashlib
 import html
 import json
+import logging
 import os
 import posixpath
 import re
@@ -28,6 +29,7 @@ from collections import defaultdict, deque
 
 import atomic_io
 import code_graph
+import code_normalize
 import config
 import doc_check
 import doc_cli
@@ -56,6 +58,8 @@ STAMPS = ("signature", "body", "docstring")
 LINK = re.compile(r"\]\(<([^>#]*)#([^>]+)>\)")
 ANCHOR = re.compile(r'<a id="([^"]+)"></a>')
 _SPACE = re.compile(r"\s+")
+UNNORMALIZED = "\0unnormalized"
+log = logging.getLogger(__name__)
 TRUNCATED = ("> The code graph was cut by its analysis limits: some functions and calls are missing from this "
              "document.\n")
 
@@ -69,26 +73,58 @@ def signature_hash(signature):
     return hashlib.sha1(_SPACE.sub("", signature or "").encode("utf-8")).hexdigest()[:12]
 
 
-def code_stamp(source, function):
-    """Short hash of a function's lines with whitespace removed: the version of the code a prose block describes.
+def _digest(text):
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
-    Parameters: source (str) text of the function's file; function (dict) with 'start' and 'end' lines.
-    Returns: str of 12 hex digits.
+
+def code_text(source, function, path=None):
+    """The code of a function as its stamps see it: comments, docstrings and layout left out (code_normalize). Code the
+    normalizer cannot read is logged and returned as its raw text under a marker, so it never matches a normalized
+    stamp and can only look stale, never fresh.
+
+    Parameters: source (str) text of the function's file; function (dict) with 'start' and 'end' lines and, when path
+    is not given, 'path'; path (str) project-relative file name, whose extension picks the language.
+    Returns: str.
+    Raises: ValueError when no file name is known.
+
+    Technical doc: docs/scope/technical/_root.md#doc_scope.py::code_text
     """
-    return signature_hash("\n".join(source.split("\n")[function["start"] - 1:function["end"]]))
+    path = path or function.get("path")
+    if not path:
+        raise ValueError("a code stamp needs the file path of the function to pick its language")
+    lines = "\n".join(source.split("\n")[function["start"] - 1:function["end"]])
+    try:
+        return code_normalize.normalize(path, lines)
+    except code_normalize.NormalizeError as error:
+        log.warning("%s:%s-%s stamped from its raw text, so its docs look stale until it can be read: %s",
+                    path, function["start"], function["end"], error)
+        return f"{UNNORMALIZED}\n{lines}"
 
 
-def function_stamps(source, function):
+def code_stamp(source, function, path=None):
+    """Short hash of a function's code without comments, docstrings and whitespace: the version of the code a prose
+    block describes.
+
+    Parameters: source (str) text of the function's file; function (dict) with 'start' and 'end' lines and, when path
+    is not given, 'path'; path (str) project-relative file name.
+    Returns: str of 12 hex digits.
+
+    Technical doc: docs/scope/technical/_root.md#doc_scope.py::code_stamp
+    """
+    return _digest(code_text(source, function, path))
+
+
+def function_stamps(source, function, path=None):
     """Signature, body and docstring stamps of a function: what a technical entry records it was written from.
 
     Parameters: source (str) text of the function's file; function (dict) doc_check function with 'start', 'end',
-    'signature', 'docstring' and, for Python, 'doc_lines' (the docstring's lines, left out of the body stamp).
+    'signature', 'docstring' and, when path is not given, 'path'; path (str) project-relative file name. The body
+    stamp ignores comments, docstrings and whitespace.
     Returns: dict signature/body/docstring -> str of 12 hex digits.
+
+    Technical doc: docs/scope/technical/_root.md#doc_scope.py::function_stamps
     """
-    first, last = function.get("doc_lines") or (0, -1)
-    body = [line for number, line in enumerate(source.split("\n")[function["start"] - 1:function["end"]], function["start"])
-            if not first <= number <= last]
-    return {"signature": signature_hash(function["signature"]), "body": signature_hash("\n".join(body)),
+    return {"signature": signature_hash(function["signature"]), "body": code_stamp(source, function, path),
             "docstring": signature_hash(without_link(function.get("docstring") or ""))}
 
 
@@ -252,8 +288,26 @@ def _prose(key, kept, stamp=None):
     return f"{prose_open(key, (written_for or stamp) if body else stamp)}\n{body}<!-- /smart-tool:prose -->\n"
 
 
+def documented_graph(graph, excluded):
+    """The code graph without the files `excluded` names: their symbols and the calls and imports that touch them. The
+    graph given is shared and read-only, so a new top-level dict is returned.
+
+    Raises: ValueError when the graph has symbols and the exclusion leaves none."""
+    symbols = graph.get("symbols") or []
+    kept = [s for s in symbols if not excluded(s["path"])]
+    if symbols and not kept:
+        raise ValueError("docs_exclude of this project leaves no file with code to document; narrow the patterns "
+                         "(project_manage action=scope docs_exclude=[...]).")
+    return {**graph, "symbols": kept,
+            "calls": [c for c in graph.get("calls") or []
+                      if not excluded(c["source"].rpartition("::")[0]) and not excluded(c["target"].rpartition("::")[0])],
+            "dependencies": [d for d in graph.get("dependencies") or []
+                             if not excluded(d["source"]) and not (d.get("target") and excluded(d["target"]))]}
+
+
 class _Model:
-    """Graph, layer rule and per-function facts of the project's current view, read once per request."""
+    """Graph, layer rule and per-function facts of the project's current view, read once per request. The files the
+    scope's `docs_exclude` names are left out of all of it (they stay indexed and searchable)."""
 
     def __init__(self, root, view_id):
         self.root = root
@@ -265,9 +319,12 @@ class _Model:
         self._runners = {}
         self._possible = None
         self.roots_hidden = 0
-        self.graph = code_graph.build_current(root, view_id, shared=True)
         self.scope = index_scope.load_scope(root) or {}
-        profile = self.profile = index_profile.current(self.scope.get("profile"))
+        self.docs_excluded = index_scope.docs_filter(self.scope)
+        self.graph = code_graph.build_current(root, view_id, shared=True)
+        if index_scope.docs_exclude(self.scope):
+            self.graph = documented_graph(self.graph, self.docs_excluded)
+        profile =self.profile = index_profile.current(self.scope.get("profile"))
         self.rule = layers.load(root)
         self.kind = {}
         by_path = defaultdict(list)
@@ -285,13 +342,19 @@ class _Model:
                      in ("function", "method")]
             ids = anchor_ids(found, path)
             starts = {s["start_line"]: s for s in symbols}
+            named = {(s["start_line"], s["name"]): s for s in symbols}
             for function in found:
-                symbol = starts.get(function["start"])
+                symbol = named.get((function["start"], function["name"])) or starts.get(function["start"])
                 if symbol:
                     anchor = ids[function["start"]]
                     self.anchor_of[symbol["id"]] = anchor
                     self.function_of[anchor] = {**function, "path": path, "id": anchor}
                     self.symbol_of[anchor] = symbol
+        self.dispatch = defaultdict(list)
+        for entry in self.graph.get("entries") or []:
+            for target in entry["targets"]:
+                if target in self.anchor_of:
+                    self.dispatch[self.anchor_of[target]].append(entry["label"])
         self.callers, self.callees = defaultdict(set), defaultdict(set)
         self.used_by_module, self.declared = set(), set()
         for call in self.graph.get("calls") or []:
@@ -325,7 +388,7 @@ class _Model:
     def stamps(self, anchor):
         """Signature, body and docstring stamps of a function as it is now (see function_stamps)."""
         function = self.function_of[anchor]
-        return function_stamps(self.read(function["path"]), function)
+        return function_stamps(self.read(function["path"]), function, function["path"])
 
     def read(self, path):
         """Text of a project file, read once; None when it cannot be read as UTF-8."""
@@ -343,7 +406,7 @@ class _Model:
         if self._files is None:
             found = (index_scope.resolve_included_files(self.root, self.scope) if index_scope.valid_scope(self.scope)
                      else sorted(self.kind))
-            self._files = [p for p in found if not p.startswith(DOCS_DIR + "/")]
+            self._files = [p for p in found if not p.startswith(DOCS_DIR + "/") and not self.docs_excluded(p)]
         return list(self._files)
 
     def kind_of(self, path):
@@ -429,8 +492,12 @@ class _Model:
             top = self.rule.layers[0]["name"] if self.rule else None
             ordered = sorted(self.function_of.items(), key=lambda item: (item[1]["path"], item[1]["start"]))
             code = [(a, f) for a, f in ordered if self.kind[f["path"]] == "code"]
-            chosen = {a for a, f in code if f["name"].split(".")[-1] == "main"
-                      or top and f["required"] and self.layer_of[f["path"]] == top} | set(self.launched())
+            chosen = {a for a, f in code if f["name"].split(".")[-1] == "main" or f.get("entry") in ("main", "top-level")
+                      or a in self.dispatch or top and f["required"] and self.layer_of[f["path"]] == top} \
+                | set(self.launched())
+            chosen |= {a for a, f in code if f.get("entry") == "script" and not self.callers_in_code(a)}
+            chosen |= {self.anchor_of[e["source"]] for e in self.graph.get("entries") or []
+                       if e.get("kind") == "host" and e["source"] in self.anchor_of}
             if not self.rule:
                 chosen |= set(self.roots(code))
             self._entries = [a for a, _f in code if a in chosen]
@@ -570,11 +637,11 @@ def _technical(model, kept):
         own, modules = {k: v for (f, k), v in kept.items() if f == page}, defaultdict(list)
         for anchor in anchors:
             modules[model.function_of[anchor]["path"]].append(anchor)
-        for path, entries in modules.items():
+        for path, in_module in modules.items():
             layer = model.layer_of.get(path)
             lines += [f"## `{path}`", ""] + ([f"Layer: {layer}", ""] if layer else [])
             lines += [_prose(path, own).rstrip("\n"), ""]
-            for anchor in entries:
+            for anchor in in_module:
                 function = model.function_of[anchor]
                 tests = model.tests_of(anchor)
                 lines += [f'<a id="{_escape(anchor)}"></a>', f"### `{function['name']}`", "",
@@ -908,8 +975,8 @@ def disk_functions(root, paths, symbols_by_path):
 
 def _current_code(root, paths, symbols_by_path):
     """Stamps (function_stamps) of the functions in paths as they are on disk now, by anchor id."""
-    return {fn_id: function_stamps(source, function)
-            for _path, source, function, fn_id in disk_functions(root, paths, symbols_by_path)}
+    return {fn_id: function_stamps(source, function, path)
+            for path, source, function, fn_id in disk_functions(root, paths, symbols_by_path)}
 
 
 def check(root, view_id=None, limit=30):
@@ -1042,8 +1109,8 @@ def on_edit(root, rel, before, after_functions):
     new = [f for f in after_functions if f.get("kind", "function") in ("function", "method")]
     old_ids, new_ids = anchor_ids(old, rel), anchor_ids(new, rel)
     source_before, source_after = before or "", _source_of(after_functions, absolute)
-    then = {old_ids[f["start"]]: function_stamps(source_before, f) for f in old}
-    now = {new_ids[f["start"]]: function_stamps(source_after, f) for f in new} if source_after is not None else {}
+    then = {old_ids[f["start"]]: function_stamps(source_before, f, rel) for f in old}
+    now = {new_ids[f["start"]]: function_stamps(source_after, f, rel) for f in new} if source_after is not None else {}
     stale = []
     for marker in markers:
         if marker["id"] not in then or changed_parts(marker, then[marker["id"]]):

@@ -153,10 +153,13 @@ def _inside_venv(root, parts, is_dir, bases):
     return False
 
 
-def _gitignore_source(pattern):
+def _gitignore_source(pattern, strict=False):
     """Regular expression source of one `.gitignore` pattern, already stripped of `!` and the closing `/`, matched
     against a path relative to the folder of the file: `*` and `?` stay inside a name, `**` crosses folders, `[...]`
-    is a class, `\\x` is a literal, and a pattern with a `/` is anchored to that folder."""
+    is a class, `\\x` is a literal, and a pattern with a `/` is anchored to that folder.
+
+    Raises: ValueError, only when `strict`, for a `[` that no `]` closes (Git reads it as a pattern that matches nothing,
+    which is not what a scope setting means)."""
     anchored = "/" in pattern
     pattern = pattern.lstrip("/")
     out, index = [], 0
@@ -175,6 +178,8 @@ def _gitignore_source(pattern):
             out.append("[^/]*")
         elif char == "?":
             out.append("[^/]")
+        elif char == "[" and close == -1 and strict:
+            raise ValueError(f"'[' at position {index + 1} has no closing ']'")
         elif close != -1:
             body = pattern[index + 1:close]
             out.append("[" + ("^" + body[1:] if body.startswith("!") else body).replace("\\", "\\\\") + "]")
@@ -186,6 +191,67 @@ def _gitignore_source(pattern):
             out.append(re.escape(char))
         index += 1
     return ("" if anchored else "(?:.*/)?") + "".join(out)
+
+
+def docs_exclude(scope):
+    """The `docs_exclude` patterns of a scope, validated: files that stay in the index and in search but are left out of
+    the generated documentation. Patterns are relative to the project folder, `*` stays inside a name and `**` crosses
+    folders.
+
+    Raises: ValueError when the value is not a list of at most 200 usable glob strings."""
+    values = scope.get("docs_exclude", [])
+    if not isinstance(values, list) or len(values) > 200 or any(
+            not isinstance(v, str) or not v.strip() or len(v) > 1000 for v in values):
+        raise ValueError("docs_exclude must be a list of at most 200 glob patterns relative to the project folder, "
+                         "for example ['poc/design/*-gerada/**'].")
+    for value in values:
+        norm = _glob_text(value)
+        if norm.startswith("!"):
+            raise ValueError(f"docs_exclude '{value}' is a negation: the list only names what to leave out.")
+        if (os.path.isabs(value) or value.strip().startswith(("/", "\\")) or re.match(r"[A-Za-z]:", norm)
+                or ".." in norm.split("/")):
+            raise ValueError(f"docs_exclude '{value}' must stay inside the project folder: no absolute path and no '..'.")
+        if not norm:
+            raise ValueError(f"docs_exclude '{value}' names no file or folder.")
+        try:
+            re.compile(_docs_source(value))
+        except (re.error, ValueError) as exc:
+            raise ValueError(f"docs_exclude '{value}' is not a valid glob: {exc}.") from exc
+    return values
+
+
+def _glob_text(pattern):
+    """A glob pattern as `_gitignore_source` reads it: `/` separators, no leading `./` and no surrounding `/`."""
+    norm = pattern.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.strip("/")
+
+
+def _docs_source(pattern):
+    """Regular expression source of one `docs_exclude` pattern: anchored to the project folder when it starts with `./`
+    or holds a `/` inside, matched at any depth when it is a single name.
+
+    Raises: ValueError for an unclosed `[`; re.error for a class that cannot compile."""
+    text = _glob_text(pattern)
+    anchored = pattern.replace("\\", "/").strip().startswith("./")
+    return _gitignore_source("/" + text if anchored else text, strict=True)
+
+
+def docs_filter(scope):
+    """Predicate `excluded(rel_path)`: whether the file, or a folder above it, matches a `docs_exclude` pattern of the
+    scope (see `docs_exclude`, which it raises with). Built once per documentation run."""
+    patterns = docs_exclude(scope)
+    if not patterns:
+        return lambda rel_path: False
+    flags = re.IGNORECASE if os.name == "nt" else 0
+    regex = re.compile("(?:" + "|".join(f"(?:{_docs_source(p)})" for p in patterns) + r")\Z", flags)
+
+    def excluded(rel_path):
+        parts = rel_path.replace("\\", "/").split("/")
+        return any(regex.match("/".join(parts[:depth])) for depth in range(1, len(parts) + 1))
+
+    return excluded
 
 
 def _gitignore_runs(text):
@@ -626,6 +692,7 @@ def decide_scope(root, router_model, force=False, deadline=None, cancel_check=No
         "structure": _structure(root, keep=scope_filter(final, root)),
         "docs_digest": _docs_digest(root),
         "user_exclude": final["user_exclude"],
+        "docs_exclude": (cached or {}).get("docs_exclude", []),
         "decided_at": time.time(),
     }
     save_scope(root, scope)
