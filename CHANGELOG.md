@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.93 - beta
+
+- `pr_impact` time limit. `report` takes `budget_seconds` (default 45, also a `project_manage` argument): a check that has not started when the time runs out is skipped and listed under "Left out by the time limit" and in `cut`; a function whose callers were not read shows "not read" instead of "new: nothing calls it yet".
+- Junk projects. A registered row that was never a project, and that the daily cleanup has not removed yet, now refuses the scope, storage and analysis actions by project id and says to remove it with `project_manage action=junk`.
+- Contributing: the tests run in a virtual environment with `requirements.txt` installed, since the PDF reader runs `python -I` and ignores user-site packages.
+
 ## 0.9.92 - beta
 
 - C# methods with a nullable return type. `internal static string? Normalizar(...)`, `DateTime? Vencimento(...)` and `JsonObject? UltimaLinha(...)` are symbols again, with their callers, dead-code status, tests and docs/scope entries: a `?` before a name is a nullable type unless a `:` closes a conditional expression on the same statement.

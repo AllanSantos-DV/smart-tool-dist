@@ -457,7 +457,7 @@ TOOLS = [
                 "history": {"type": "boolean", "default": False, "description": "stack_trace: also give each frame in a function the latest commit that changed that function's own lines (a file with uncommitted edits carries the refusal instead)"},
                 "folder": {"type": "string", "description": "assertless: only the test files under this folder, relative to the project"},
                 "older_than_days": {"type": "integer", "minimum": 1, "maximum": 36500, "default": 180, "description": "todo_age: a marker whose line is older than this many days is flagged old"},
-                "commit_limit": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 500, "description": "history_secrets: newest commits whose diffs are read"}, "budget_seconds": {"type": "integer", "minimum": 1, "maximum": 300, "default": 20, "description": "history_secrets: seconds the read may take before it is cut"},
+                "commit_limit": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 500, "description": "history_secrets: newest commits whose diffs are read"}, "budget_seconds": {"type": "integer", "minimum": 1, "maximum": 300, "description": "history_secrets (default 20): seconds the read may take before it is cut. pr_impact (default 45): time limit of the report; a check that has not started when it runs out is skipped and listed under Left out by the time limit"},
                 "project_root": {"type": "string"}, "project_id": {"type": "string"},
                 "job_id": {"type": "string"}, "watch": {"type": "boolean"},
                 "manual": {"type": "boolean"}, "force_scope": {"type": "boolean"},
@@ -2759,6 +2759,15 @@ def _junk_action(arguments):
     return report
 
 
+def _refuse_junk(project):
+    """Raises ValueError when the registered project was never a project, so an action by `project_id` cannot work on a
+    row the daily cleanup has not yet removed."""
+    reason = project_admission.junk_reason(project)
+    if reason:
+        raise ValueError(f"{project['root']} is registered but is not a project ({reason}); remove it with "
+                         "project_manage action=junk confirm=true.")
+
+
 def _web_sources_action(arguments):
     """`web_sources`: the web search sources of the whole machine, read-only: the per-tier outcome counts of the recent
     health log, the keyless quota state of the quota tiers, the requester rows cut to `limit` and the blocks by browser
@@ -2821,6 +2830,7 @@ def _project_action(arguments):
         project=project_store.get(key)
         if not project:
             raise ValueError('Project not registered.')
+        _refuse_junk(project)
         if action=='duplicates':
             return _find_duplicates(project['root'], arguments, project.get('dismissed_duplicates') or {})
         if action=='docs':
@@ -3034,7 +3044,8 @@ def _project_action(arguments):
             reach=arguments.get('reach',False)
             if type(reach) is not bool:
                 raise ValueError('reach must be true or false')
-            return pr_impact.report(project['root'],arguments.get('base','HEAD'),limit,arguments.get('view_id'),links=links,reach=reach)
+            budget={'budget_seconds':arguments['budget_seconds']} if 'budget_seconds' in arguments else {}
+            return pr_impact.report(project['root'],arguments.get('base','HEAD'),limit,arguments.get('view_id'),links=links,reach=reach,**budget)
         if action=='pr_impact_comment':
             import pr_comment
             limit=_parse_bounded_int(arguments.get('limit'),default=30,min_v=1,max_v=200,field_name='limit')
@@ -3182,6 +3193,8 @@ def _project_action_locked(arguments):
     project = project_store.get(key)
     if not project:
         raise ValueError("Project not registered.")
+    if action in ("scope", "pin_view", "cleanup_preview", "cleanup_commit"):
+        _refuse_junk(project)
     if action in ("commit_hook_install", "commit_hook_uninstall"):
         import commit_check
         if action == "commit_hook_install":

@@ -11,6 +11,7 @@ it gets because it builds the whole documentation model.
 Nothing is published: the agent pastes the report where it belongs.
 """
 import os
+import time
 
 import affected_tests
 import code_health
@@ -35,6 +36,31 @@ MAX_CHECKED_FILES = 50
 MAX_COUPLED = 10
 MAX_HOTSPOTS = 10
 ALL_ROWS = 100000
+BUDGET_SECONDS = 45
+_NOT_READ = object()
+
+
+class _Budget:
+    """The time the optional steps of one report may use together.
+
+    Parameters: seconds (int or float) the budget, counted from the creation. `cut` holds the name of each step that was
+    skipped because the deadline had passed, once each, in the order they were skipped; `problem` is the sentence a skipped
+    step answers in the place of its result.
+    """
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.deadline = time.monotonic() + seconds
+        self.cut = []
+        self.problem = f"the time limit of {seconds:g} s was used up before this check"
+
+    def ran(self, name, step, otherwise):
+        """The result of `step()`, or `otherwise` (and `name` recorded in `cut`) when the deadline has passed."""
+        if time.monotonic() < self.deadline:
+            return step()
+        if name not in self.cut:
+            self.cut.append(name)
+        return otherwise
 
 
 def _callers(root, label, view_id):
@@ -321,43 +347,64 @@ def _stale(root, view_id, paths):
     return [f for f in found if f["issue"] != "broken_link" and f["id"].rpartition("::")[0] in paths], None
 
 
-def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False):
+def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, budget_seconds=BUDGET_SECONDS):
     """Impact of the changes since base.
 
     Parameters: root (str) project folder; base (str) git revision; limit (int) rows per list; view_id (str or None);
     links (bool) read the external links the diff adds and list the ones that look dead (network use, off by default);
     reach (bool) add the entry-point chain of each touched function (seconds long, off by default, so the pre-push hook
-    and the comment never wait for it).
+    and the comment never wait for it); budget_seconds (int or float, above 0) the time the checks that follow the tests to
+    run may use together: a check not started by then is left out and named in `cut` and in the last section.
     Returns: dict with 'markdown' and the data behind it (touched, tests, stale_anchors, commands, run_all, and the sections
     duplicates, doc_refs, dependencies, new_links, risky_calls, complexity_growth and reached, which is empty unless
-    `reach`).
-    Raises: ValueError when `links` or `reach` is not a boolean.
+    `reach`, and cut, the names of the checks the time limit left out).
+    Raises: ValueError when `links` or `reach` is not a boolean or `budget_seconds` is not a number above 0.
     """
     if type(links) is not bool:
         raise ValueError("links must be true or false")
     if type(reach) is not bool:
         raise ValueError("reach must be true or false")
+    if type(budget_seconds) not in (int, float) or not budget_seconds > 0:
+        raise ValueError("budget_seconds must be a number above 0")
+    budget = _Budget(budget_seconds)
     changes = affected_tests.affected(root, base, limit, view_id)
     changed_code = set(changes["changed"]["code"])
     touched = changes["touched_functions"][:MAX_FUNCTIONS]
-    callers = {label: _callers(root, label, view_id) for label in touched}
-    stale, stale_note = _stale(root, view_id, changed_code)
-    untested = [label for label in touched if callers[label] is None or callers[label][2] == 0]
+    callers = {label: budget.ran("callers of the touched functions", lambda: _callers(root, label, view_id), _NOT_READ)
+               for label in touched}
+    unread = [label for label in touched if callers[label] is _NOT_READ]
+    stale, stale_note = budget.ran("documentation left out of date", lambda: _stale(root, view_id, changed_code),
+                                   ([], budget.problem))
+    untested = [label for label in touched if callers[label] is None or label not in unread and callers[label][2] == 0]
     versions = _versions(root, base, changes)
-    notes, notes_problem = _hook_notes(versions)
-    duplicated = duplicates_section.review(root, versions)
-    stale_refs = doc_refs_section.review(root, versions)
-    dependencies = dependencies_section.review(root, versions, view_id)
+    notes, notes_problem = budget.ran("edit checks over the whole diff", lambda: _hook_notes(versions), ("", budget.problem))
+    duplicated = budget.ran("duplicated functions", lambda: duplicates_section.review(root, versions),
+                            duplicates_section._section(False, problem=budget.problem))
+    stale_refs = budget.ran("documentation that still names removed code", lambda: doc_refs_section.review(root, versions),
+                            doc_refs_section._section(False, problem=budget.problem))
+    dependencies = budget.ran("dependencies", lambda: dependencies_section.review(root, versions, view_id),
+                              dependencies_section._section(False, problem=budget.problem))
     new_links = new_links_section.review(versions) if links else new_links_section.disabled()
-    removed, removed_problem = _removed_callers(root, versions, changed_code)
-    resigned, resigned_problem = _signature_callers(root, versions, changed_code)
-    coupled, coupled_note = _coupled(root, view_id, changes)
-    decisions, decisions_note = _decisions(root, touched)
-    cycles, cycles_note, cycles_problem = _cycles(root, view_id, changed_code) if changed_code else ([], "", "")
-    hotspots, hotspots_problem = _hotspots(root, view_id, changed_code) if changed_code else ([], "")
-    new_dead, new_dead_note, new_dead_problem = _new_dead(root, view_id, versions, changed_code)
-    risky = diff_sections.risky(versions)
-    complex_growth = diff_sections.grown(versions, touched)
+    removed, removed_problem = budget.ran("callers of removed or renamed functions",
+                                          lambda: _removed_callers(root, versions, changed_code), ([], budget.problem))
+    resigned, resigned_problem = budget.ran("callers of functions whose signature changed",
+                                            lambda: _signature_callers(root, versions, changed_code), ([], budget.problem))
+    coupled, coupled_note = budget.ran("files that usually change with these", lambda: _coupled(root, view_id, changes),
+                                       ([], budget.problem))
+    decisions, decisions_note = budget.ran("decision notes of the touched functions", lambda: _decisions(root, touched),
+                                           ({}, budget.problem))
+    cycles, cycles_note, cycles_problem = budget.ran(
+        "import cycles through the changed files",
+        lambda: _cycles(root, view_id, changed_code) if changed_code else ([], "", ""), ([], "", budget.problem))
+    hotspots, hotspots_problem = budget.ran(
+        "changed files that are hotspots",
+        lambda: _hotspots(root, view_id, changed_code) if changed_code else ([], ""), ([], budget.problem))
+    new_dead, new_dead_note, new_dead_problem = budget.ran(
+        "new functions nothing calls", lambda: _new_dead(root, view_id, versions, changed_code), ([], "", budget.problem))
+    risky = budget.ran("risky calls the diff adds", lambda: diff_sections.risky(versions),
+                       diff_sections._section(problem=budget.problem))
+    complex_growth = budget.ran("complexity that grew", lambda: diff_sections.grown(versions, touched),
+                                diff_sections._section(problem=budget.problem))
     chains = diff_sections.reached(root, view_id, touched if reach else [])
     lines = [f"## Impact of the change against `{base}`", "",
              f"{changes['counts']['changed_files']} changed file(s), {len(changes['touched_functions'])} touched "
@@ -367,6 +414,9 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False):
                   "| Function | Callers | Tests | Called from |", "|---|---|---|---|"]
         for label in touched:
             reached = callers[label]
+            if reached is _NOT_READ:
+                lines.append(f"| `{label}` | not read | not read | time limit |")
+                continue
             if reached is None:
                 lines.append(f"| `{label}` | 0 | none | new: nothing calls it yet |")
                 continue
@@ -378,7 +428,11 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False):
             lines.append(f"\n{len(changes['touched_functions']) - len(touched)} more touched function(s) not listed.")
         lines.append("")
         lines += ["### Touched functions no test reaches", ""]
-        lines += [f"- `{label}`" for label in untested] if untested else ["Every touched function is reached by a test."]
+        lines += [f"- `{label}`" for label in untested]
+        if unread:
+            lines.append(f"{len(unread)} touched function(s) were not read before the time limit, so their tests are not known.")
+        elif not untested:
+            lines.append("Every touched function is reached by a test.")
         lines.append("")
     lines += _removed_lines(removed, removed_problem)
     lines += _signature_lines(resigned, resigned_problem)
@@ -403,7 +457,7 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False):
     if touched:
         lines += ["### Decision notes of the touched functions", ""]
         lines += [f"- `{label}`: `{hit['id']}` {hit['title']}" for label, hits in decisions.items() for hit in hits]
-        if not decisions:
+        if not decisions and not decisions_note:
             lines.append("No decision note or commit message names a touched function.")
         lines += ([decisions_note] if decisions_note else []) + [""]
     lines += ["### Files that usually change with these", ""]
@@ -440,8 +494,12 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False):
         lines += ["", "Run the whole suite: " + "; ".join(changes["run_all_reasons"]) + "."]
     if changes.get("truncated"):
         lines += ["", changes["note"]]
+    if budget.cut:
+        lines += ["", "### Left out by the time limit", "",
+                  f"The report used up its time limit of {budget_seconds:g} s (`budget_seconds`); these checks did not run:"]
+        lines += [f"- {name}" for name in budget.cut]
     return {"base": base, "markdown": "\n".join(lines).rstrip("\n") + "\n", "touched": touched,
-            "callers": {label: (reached[1] if reached else 0) for label, reached in callers.items()},
+            "callers": {label: (reached[1] if reached else 0) for label, reached in callers.items() if reached is not _NOT_READ},
             "untested": untested, "coupled": coupled, "cycles": cycles, "hotspots": hotspots, "new_without_caller": new_dead, "decisions": decisions, "decisions_note": decisions_note,
             "edit_checks": notes or notes_problem, "duplicates": duplicated,
             "doc_refs": stale_refs, "dependencies": dependencies, "new_links": new_links, "risky_calls": risky,
@@ -449,4 +507,5 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False):
             "removed_callers": [item for answer in removed for item in answer["findings"]],
             "signature_callers": [item for answer in resigned for item in answer["findings"]],
             "stale_anchors": stale, "stale_note": stale_note, "tests": changes["tests"],
-            "commands": changes["commands"], "run_all": changes["run_all"], "counts": changes["counts"]}
+            "commands": changes["commands"], "run_all": changes["run_all"], "counts": changes["counts"],
+            "cut": budget.cut}
