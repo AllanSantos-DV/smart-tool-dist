@@ -225,7 +225,7 @@ class _Validation:
                                                              else f"changed its {' and '.join(parts)} since generation"))
         for item in doc_scope.stale_prose(self.pages, doc_scope.prose_stamps(self.model)):
             check.fail(f"{item['file']}:{item['line']}", f"the paragraph of `{item['id']}` was written for other code of "
-                       "the feature: its entry point or a function its flow reaches changed since")
+                       "the feature: its entry point changed since")
 
     def chain(self):
         check = self.check("chain", "Every feature a technical entry names lists that entry in its section of the "

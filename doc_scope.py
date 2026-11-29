@@ -149,22 +149,20 @@ def drift_issue(parts):
     return f"{parts[0]}_changed"
 
 
-def flow_stamp(model, anchor):
-    """Stamp of a feature's prose: the code of the entry point and of every function its flow reaches, so a paragraph
-    goes stale when a function deep in the flow changes, not only when the entry point's own body does.
+def entry_stamp(model, anchor):
+    """Stamp of a feature's prose: the code of the entry point only. The functions its flow reaches are left out
+    because the reach changes whenever an analyzer learns to resolve more calls, which would invalidate prose whose
+    code did not change.
 
     Parameters: model (_Model); anchor (str) entry point. Returns: str of 12 hex digits.
     """
-    stamps = []
-    for reached in [anchor] + sorted(model.flow(anchor)):
-        function = model.function_of[reached]
-        stamps.append(f"{reached}={code_stamp(model.read(function['path']) or '', function)}")
-    return signature_hash("\n".join(stamps))
+    function = model.function_of[anchor]
+    return signature_hash(f"{anchor}={code_stamp(model.read(function['path']) or '', function)}")
 
 
 def prose_stamps(model):
-    """Flow stamp of every entry point: the `current` argument of stale_prose."""
-    return {anchor: flow_stamp(model, anchor) for anchor in model.entry_points()}
+    """Entry stamp of every entry point: the `current` argument of stale_prose."""
+    return {anchor: entry_stamp(model, anchor) for anchor in model.entry_points()}
 
 
 def prose_open(key, stamp=None):
@@ -173,10 +171,10 @@ def prose_open(key, stamp=None):
 
 
 def stale_prose(pages, current):
-    """Written entry-point prose of functional.md and simple.md whose stamp is not the flow stamp of its entry point
+    """Written entry-point prose of functional.md and simple.md whose stamp is not the entry stamp of its entry point
     now, a block without a stamp included: the paragraph may describe behavior the feature no longer has.
 
-    Parameters: pages (dict) relative file -> text; current (dict) anchor -> flow_stamp of the entry point now (an
+    Parameters: pages (dict) relative file -> text; current (dict) anchor -> entry_stamp of the entry point now (an
     entry point gone is left out, its signature marker already reports it).
     Returns: list of dicts with file, line and id.
     """
@@ -350,6 +348,10 @@ class _Model:
                     self.anchor_of[symbol["id"]] = anchor
                     self.function_of[anchor] = {**function, "path": path, "id": anchor}
                     self.symbol_of[anchor] = symbol
+        csharp = [f for f in self.function_of.values() if f.get("convention") == "csharp"]
+        if csharp and not any(f["required"] for f in csharp):
+            for function in csharp:
+                function["required"] = function["assembly_required"]
         self.dispatch = defaultdict(list)
         for entry in self.graph.get("entries") or []:
             for target in entry["targets"]:
@@ -816,7 +818,7 @@ def _functional(model, kept, page_of):
                   symbol_marker(anchor, model.stamps(anchor)),
                   "", f"Entry point in `{function['path']}` (line {function['start']})."
                   + (f" Technical entry: {_link(function['name'], page_of[anchor], anchor)}." if anchor in page_of else ""),
-                  "", _prose(anchor, own, flow_stamp(model, anchor)).rstrip("\n"), ""]
+                  "", _prose(anchor, own, entry_stamp(model, anchor)).rstrip("\n"), ""]
         groups = defaultdict(list)
         for reached in model.flow(anchor):
             groups[model.layer_of.get(model.function_of[reached]["path"]) or "other"].append(reached)
@@ -842,7 +844,7 @@ def _simple(model, kept, entries, vocabulary=()):
     for anchor in entries:
         function = model.function_of[anchor]
         lines += [f"### {entry_title(model, anchor, entries)}", "",
-                  _prose(anchor, own, flow_stamp(model, anchor)).rstrip("\n"),
+                  _prose(anchor, own, entry_stamp(model, anchor)).rstrip("\n"),
                   f"[Details](<functional.md#{_escape(anchor)}>)", ""]
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -1022,7 +1024,7 @@ def check(root, view_id=None, limit=30):
         guidance.append("Regenerate with project_manage action=docs generate=true: the skeleton follows the code and "
                         "the prose is kept; review the prose of the entries listed.")
     if stale:
-        guidance.append("prose_stale: the code of the feature (its entry point or a function its flow reaches) changed "
+        guidance.append("prose_stale: the code of the entry point of the feature changed "
                         "after its paragraph was written. Empty the block and "
                         "run docs write_prose=true, or rewrite it by hand and delete its code=\"...\" stamp, then "
                         "regenerate so the block records the code it now describes.")

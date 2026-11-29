@@ -193,7 +193,7 @@ def report(root, view_id=None, limit=DEFAULT_LIMIT):
     for row in shown:
         anchor = row.pop("anchor", None)
         row["flow"] = len(model.flow(anchor)) if anchor else None
-        row["stamp"] = doc_scope.flow_stamp(model, anchor) if anchor else None
+        row["stamp"] = doc_scope.entry_stamp(model, anchor) if anchor else None
     if model.roots_hidden:
         notes.append(f"{model.roots_hidden} more call-graph root(s) with a narrower flow were left out by the documentation's "
                      f"cap of {doc_scope.MAX_ROOTS}.")

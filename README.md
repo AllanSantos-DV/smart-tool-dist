@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.91 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.92 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.91 install
+npx @allansantos-dev/smart-tool@0.9.92 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -290,7 +290,7 @@ Redirects) and Maintenance (Setup audit, Startup).
    or entry point is gone, and never overwrites a file that Smart Tool did not write. Each anchor records the signature,
    body and docstring it was generated from: `action=docs check=true` lists anchors whose function changed any of the
    three or is gone, links to missing anchors and entry paragraphs written for older code of their feature (the
-   `code="..."` stamp of the block covers the entry point and every function its flow reaches; delete it after
+   `code="..."` stamp of the block covers the code of the entry point only, never the functions its flow reaches; delete it after
    rewriting the paragraph by hand). Each technical entry names the features it belongs to (`Feature: ...` or
    `Feature: none`) and each feature lists its functions, and validation checks that both sides agree. With the Claude
    Code hook installed, a Stop hook runs the end-of-turn step: the pages of the functions the turn changed are rewritten
@@ -791,7 +791,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.91 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.92 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

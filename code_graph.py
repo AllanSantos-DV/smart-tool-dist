@@ -680,6 +680,7 @@ def _pending_changes(root,view_path):
         if exc.__cause__:raise
         tracked=[]
     if scope:
+        changes={rel:status for rel,status in changes.items() if rel in indexed or index_scope.in_scope(scope,rel)}
         for rel in tracked:
             if rel not in indexed and rel not in changes and rel.lower().endswith(SOURCE_EXTENSIONS) \
                     and index_scope.in_scope(scope,rel):

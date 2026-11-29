@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.92 - beta
+
+- C# methods with a nullable return type. `internal static string? Normalizar(...)`, `DateTime? Vencimento(...)` and `JsonObject? UltimaLinha(...)` are symbols again, with their callers, dead-code status, tests and docs/scope entries: a `?` before a name is a nullable type unless a `:` closes a conditional expression on the same statement.
+- C# declarations with an attribute start at the declaration line, not at the `[Attribute]` line, so `[STAThread]` over `Main` and `[GeneratedRegex]` over `private static partial Regex X();` pass the line-number validation of docs/scope. The `///` documentation above the attribute still belongs to the method.
+- Entry prose stamp. The `code="..."` stamp of an entry's paragraph in `functional.md` and `simple.md` covers the code of the entry point only; the functions its flow reaches are left out, so a new analyzer version that resolves more calls no longer reports paragraphs of unchanged code as written for other code. Paragraphs stamped by 0.9.91 and older whose flow reached other functions are reported once; regenerate them (or delete their `code=` stamp after review).
+- C# executables in docs/scope. When a project has no public or protected C# declaration, internal ones count as the public surface of the technical pages, so a folder of `internal static` classes gets its entries and its row in the technical README table.
+- Uncommitted files outside the index scope. A file changed in the working tree inside a folder the index excludes no longer enters the code graph (and so docs/scope, `docs generate` while the index is being updated, and the other graph answers) through the working-tree overlay.
+
 ## 0.9.91 - beta
 
 - Browser download notices. The failure, degraded and completion notices of the Camoufox download stay on screen until dismissed; a download with no usable browser is state `critical` (setup audit finding `browser_fetch_critical`, replacing `browser_fetch_failed`), one that keeps the browser on disk is `degraded`. A download attempt gives up after 60 seconds and at most three retries follow the first try. `SMART_TOOL_BROWSER_OFFLINE=1` skips the network and uses the copy on disk. `0`, `false` and an empty value leave offline mode off; any other value stops with an error.

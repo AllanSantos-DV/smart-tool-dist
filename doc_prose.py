@@ -213,18 +213,18 @@ def pending(root, model):
 
 
 def _task(model, entries, rel, key):
-    """One prose task: the block's kind, the code context of its instruction and, for an entry point, the flow stamp
+    """One prose task: the block's kind, the code context of its instruction and, for an entry point, the entry stamp
     the paragraph will be written for."""
     kind = kind_of(rel, key)
     context = (_module_context(model, key) if kind == "module" else _overview_context(model, entries)
                if kind == "overview" else _entry_context(model, key, entries, kind == "simple_entry"))
-    stamp = doc_scope.flow_stamp(model, key) if kind in ("entry", "simple_entry") else None
+    stamp = doc_scope.entry_stamp(model, key) if kind in ("entry", "simple_entry") else None
     return {"file": rel, "block": key, "kind": kind, "context": context, "stamp": stamp}
 
 
 def rewrite_stale(root, model, features, budget_s=BUDGET_S, call=None):
     """Rewrite with the docs_model the written functional.md and simple.md paragraphs of `features` whose stamp is not
-    the feature's flow stamp now. A block is replaced only by a paragraph that passes the same checks as a new one; a
+    the entry stamp of its feature now. A block is replaced only by a paragraph that passes the same checks as a new one; a
     rejected or failed one keeps its old text and stays stale, reported with the reason.
 
     Parameters: root (str); model (doc_scope._Model) of the current code; features (iterable of entry anchors);
@@ -237,7 +237,7 @@ def rewrite_stale(root, model, features, budget_s=BUDGET_S, call=None):
         raise ValueError(f"No {ROLE} configured: choose the writing model (Docs model) in the Smart Tool setup screen; "
                          "the stale paragraphs were left as they are.")
     started, entries = time.monotonic(), model.entry_points()
-    current = {anchor: doc_scope.flow_stamp(model, anchor) for anchor in features if anchor in model.function_of}
+    current = {anchor: doc_scope.entry_stamp(model, anchor) for anchor in features if anchor in model.function_of}
     pages = doc_scope._read_pages(root, ("functional.md", "simple.md"))
     tasks = [_task(model, entries, item["file"], item["id"]) for item in doc_scope.stale_prose(pages, current)]
     corpus = doc_validate.Corpus(model)

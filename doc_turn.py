@@ -196,7 +196,7 @@ def _rewrite_prose(root, model, claimed, features, notes):
     affected = list(dict.fromkeys(entry for f in claimed for entry, _h, _o in features.get(f, ())))
     affected = affected[:max(0, MAX_NODES - spent)]
     pages = doc_scope._read_pages(root, ("functional.md", "simple.md"))
-    if not affected or not doc_scope.stale_prose(pages, {a: doc_scope.flow_stamp(model, a) for a in affected}):
+    if not affected or not doc_scope.stale_prose(pages, {a: doc_scope.entry_stamp(model, a) for a in affected}):
         return None
     try:
         result = doc_prose.rewrite_stale(root, model, affected, PROSE_BUDGET_S)

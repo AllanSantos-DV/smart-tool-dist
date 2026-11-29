@@ -322,9 +322,7 @@ class _Reader:
         else:
             return None
         while index < stop:
-            if self.is_op(index, "?") and not (self.tok(index + 1).kind in ("ident", "number", "string")
-                                                and self.tok(index).line == self.tok(index + 1).line
-                                                and not self.is_op(index + 1, ")")):
+            if self.is_op(index, "?") and not self._ternary(index):
                 index += 1
             elif self.is_op(index, "*"):
                 index += 1
@@ -334,6 +332,25 @@ class _Reader:
             else:
                 break
         return index
+
+    def _ternary(self, index):
+        """Whether the `?` at index is a conditional operator: an operand follows on the same line and a `:` closes
+        the expression before the statement or the body ends."""
+        after = self.tok(index + 1)
+        if after.kind not in ("ident", "number", "string") or self.tok(index).line != after.line:
+            return False
+        k = index + 1
+        while k < len(self.tokens):
+            token = self.tokens[k]
+            if token.kind == "op":
+                if token.text in ("(", "[") and k in self.pairs:
+                    k = self.pairs[k]
+                elif token.text == ":":
+                    return True
+                elif token.text in (";", "{", "}", "=>"):
+                    return False
+            k += 1
+        return False
 
     def type_text(self, start, end):
         return self.text[self.tokens[start].start:self.tokens[end - 1].end]
@@ -524,10 +541,10 @@ class _Reader:
         body = (cursor, self.pairs[cursor]) if self.is_op(cursor, "{") and cursor in self.pairs else None
         end_index = body[1] if body else cursor
         chain = context["chain"] + (short,)
-        start_line = self.tokens[first].line
+        start_line = self.tokens[self._after_attr(first)].line
         entry = {"short": short, "chain": chain, "ns": context["ns"], "kind": kind, "mods": mods,
                  "start": start_line, "end": self.tokens[min(end_index, len(self.tokens) - 1)].end_line,
-                 "doc": self.docs.get(start_line), "bases": bases, "primary": primary, "fields": {}, "props": {},
+                 "doc": self.docs.get(self.tokens[first].line), "bases": bases, "primary": primary, "fields": {}, "props": {},
                  "parent": context["type"], "name_line": self.tokens[name_index].line,
                  "name": ".".join(chain)}
         self.types.append(entry)
@@ -574,13 +591,13 @@ class _Reader:
     def _member(self, first, index, stop, mods, context):
         owner = context["type"]
         token = self.tok(index)
-        start_line = self.tokens[first].line
+        start_line = self.tokens[self._after_attr(first)].line
         short = owner["short"]
 
         def finish(kind, name, name_index, params, body, ret, header_end, end_index=None):
             end_index = end_index if end_index is not None else body[1] if body else header_end
             member = {"kind": kind, "name": f"{owner['name']}.{name}", "short": name, "type": owner, "mods": mods,
-                      "start": start_line, "end": self.tok(end_index).end_line, "doc": self.docs.get(start_line),
+                      "start": start_line, "end": self.tok(end_index).end_line, "doc": self.docs.get(self.tokens[first].line),
                       "params": params, "ret": ret, "body": body,
                       "signature": _SPACE.sub(" ", self.text[self.tokens[self._after_attr(first)].start:
                                                              self.tokens[header_end].start]).strip(),
@@ -694,21 +711,30 @@ class _Reader:
         return ((index, close) if has_code else None), end
 
 
-def _is_public(member_or_type):
-    """Whether the declaration is visible outside its assembly by its own modifiers and those of the types around it."""
-    chain = []
+_OUTSIDE = frozenset({"public", "protected"})
+_ASSEMBLY = _OUTSIDE | {"internal"}
+
+
+def _accessible(item, reach):
+    """Whether the modifiers of one declaration make it visible at the `reach` level; a top-level type without an access
+    modifier is internal."""
+    mods = set(item["mods"])
+    if reach & mods:
+        return True
+    return "internal" in reach and "parent" in item and item["parent"] is None and not {"private", "protected"} & mods
+
+
+def _is_public(member_or_type, reach=_OUTSIDE):
+    """Whether the declaration is visible at the `reach` level (outside its assembly by default) by its own modifiers
+    and those of the types around it."""
     walker = member_or_type.get("type") if "type" in member_or_type else member_or_type.get("parent")
     while walker:
-        chain.append(walker)
+        if walker["kind"] != "interface" and not _accessible(walker, reach):
+            return False
         walker = walker["parent"]
-    for outer in chain:
-        if outer["kind"] != "interface" and not {"public", "protected"} & set(outer["mods"]) and outer["parent"] is None:
-            return False
-        if outer["parent"] is not None and not {"public", "protected"} & set(outer["mods"]) and outer["kind"] != "interface":
-            return False
     if "type" in member_or_type and member_or_type["type"]["kind"] == "interface":
         return True
-    return bool({"public", "protected"} & set(member_or_type["mods"]))
+    return _accessible(member_or_type, reach)
 
 
 def declarations(text):
@@ -718,7 +744,8 @@ def declarations(text):
     Returns: list of dicts with name, kind (namespace, class, interface, constructor, method, destructor, operator,
     property, indexer, function for a local function and `<top-level>` for top-level statements), start, end, doc (the
     `<summary>` line, None without XML documentation), docstring (the documentation without its `///`), signature,
-    required (a public declaration CS1591 expects documented; overrides excluded) and entry (`main`, `top-level` or
+    required (a public declaration CS1591 expects documented; overrides excluded), assembly_required (the same when
+    internal declarations count as visible) and entry (`main`, `top-level` or
     None).
     """
     reader = _Reader(text)
@@ -727,31 +754,34 @@ def declarations(text):
         raw = entry["doc"] or ""
         found.append({"name": entry["name"], "kind": "interface" if entry["kind"] == "interface" else "class",
                       "start": entry["start"], "end": entry["end"], "doc": _summary(raw), "docstring": raw,
-                      "signature": f"{entry['kind']} {entry['name']}", "required": _is_public(entry), "entry": None})
+                      "signature": f"{entry['kind']} {entry['name']}", "required": _is_public(entry),
+                      "assembly_required": _is_public(entry, _ASSEMBLY), "entry": None})
     for member in reader.members:
         raw = member["doc"] or ""
         overridden = "override" in member["mods"]
         found.append({"name": member["name"], "kind": member["kind"], "start": member["start"], "end": member["end"],
                       "doc": _summary(raw), "docstring": raw, "signature": member["signature"],
                       "required": _is_public(member) and not overridden,
+                      "assembly_required": _is_public(member, _ASSEMBLY) and not overridden,
                       "entry": "main" if member["kind"] == "method" and member["short"] == "Main"
                       and "static" in member["mods"] else None})
         for local in _locals(reader, member):
             found.append({"name": f"{member['name']}.{local['short']}", "kind": "function", "start": local["start"],
                           "end": local["end"], "doc": "", "docstring": "", "signature": local["signature"],
-                          "required": False, "entry": None})
+                          "required": False, "assembly_required": False, "entry": None})
     top = _top_level(reader)
     if top:
         found.append({"name": "<top-level>", "kind": "top-level", "start": top["start"], "end": top["end"], "doc": "",
-                      "docstring": "", "signature": "<top-level>()", "required": False, "entry": "top-level"})
+                      "docstring": "", "signature": "<top-level>()", "required": False, "assembly_required": False,
+                      "entry": "top-level"})
         for local in top["locals"]:
             found.append({"name": f"<top-level>.{local['short']}", "kind": "function", "start": local["start"],
                           "end": local["end"], "doc": "", "docstring": "", "signature": local["signature"],
-                          "required": False, "entry": None})
+                          "required": False, "assembly_required": False, "entry": None})
     for space in reader.namespaces:
         found.append({"name": space["name"], "kind": "namespace", "start": space["line"], "end": space["end"],
                       "doc": "", "docstring": "", "signature": f"namespace {space['name']}", "required": False,
-                      "entry": None})
+                      "assembly_required": False, "entry": None})
     return sorted(found, key=lambda item: (item["start"], item["end"]))
 
 

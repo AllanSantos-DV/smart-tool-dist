@@ -122,7 +122,8 @@ def _csharp(rel, text):
         after = pairs.get(opener, opener) + 1
         while after < len(tokens) and tokens[after].text == "[" and after in pairs:
             after = pairs[after] + 1
-        row = {"kind": kind, "library": None, "name": None, "entry": None, "path": rel, "line": token.line}
+        row = {"kind": kind, "library": None, "name": None, "entry": None, "path": rel, "line": token.line,
+               "_declared": tokens[after].line if after < len(tokens) else token.line}
         if kind == "ComImport":
             row["name"], row["_calls"] = _declared_type(tokens, after), ("type",)
         else:
@@ -279,7 +280,7 @@ class _Callers:
     def declaration(self, row, kinds):
         """The innermost symbol of one of the kinds that holds the line of the row and carries its name."""
         found = [symbol for symbol in self.by_path.get(row["path"], []) if symbol["kind"] in kinds
-                 and symbol["start_line"] <= row["line"] <= symbol["end_line"]
+                 and symbol["start_line"] <= row.get("_declared", row["line"]) <= symbol["end_line"]
                  and symbol["name"].split(".")[-1] == row["name"]]
         return min(found, key=lambda symbol: (symbol["end_line"] - symbol["start_line"], -symbol["start_line"]), default=None)
 
@@ -362,6 +363,7 @@ def report(root, limit=DEFAULT_LIMIT, view_id=None):
         row["callers_total"] = len(ordered) if ordered is not None else None
         row["callers_complete"] = callers.complete(row) if ordered is not None else None
         del row["_calls"]
+        row.pop("_declared", None)
     by_kind = {}
     for row in rows:
         by_kind[row["kind"]] = by_kind.get(row["kind"], 0) + 1

@@ -257,11 +257,11 @@ _CSHARP_KINDS = {"constructor": "method", "operator": "method", "destructor": "m
 
 def _csharp_functions(source):
     """C# declarations as CS1591 expects them documented: "required" for public types and members of public types
-    (an override inherits its documentation); the documentation is the `///` block above the declaration, attributes
+    (an override inherits its documentation), "assembly_required" for the same when internal counts as visible; the documentation is the `///` block above the declaration, attributes
     in between. Namespaces are not listed."""
     return [{"name": d["name"], "start": d["start"], "end": d["end"], "documented": bool(d["docstring"]),
              "doc": d["doc"], "docstring": d["docstring"], "signature": d["signature"], "required": d["required"],
-             "kind": _CSHARP_KINDS[d["kind"]], "convention": "csharp", "entry": d["entry"]}
+             "assembly_required": d["assembly_required"], "kind": _CSHARP_KINDS[d["kind"]], "convention": "csharp", "entry": d["entry"]}
             for d in code_graph_csharp.declarations(source) if d["kind"] != "namespace"]
 
 
