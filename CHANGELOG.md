@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.94 - beta
+
+- Gosu in the graph. `.gs`, `.gsx`, `.gst` and `.gsp` files are read without the Gosu compiler: classes, interfaces, enums, enhancements, programs and templates, their functions, constructors and properties (`property get/set` and `var x : T as Name`), `uses` statements (explicit, wildcard, static) and calls resolved through written receiver types, `extends`/`implements`, enhancement methods and argument-count overloads. `project_manage action=graph` gives callers, calls and the tests that reach a symbol; `affected_tests` selects Gosu tests (`TestClass`/`TestBase`/`TestCase` subclasses, `test*` functions, JUnit annotations) and builds the Maven or Gradle command like for Java. Graph cache version 8. The reader is tested on the real sources of Gosu v1.0, v1.8, v1.14.30, v1.17.13 and v1.18.15 (1,746 to 2,908 files each, no diagnostics), and on fixtures for structures, annotations, delegates, nested and anonymous classes, enums, feature literals, blocks, `reified` and generic enhancements. Not read: Gosu typeloader types and Guidewire-generated entity classes (external), flow typing after `typeis`, `$name` interpolation without braces. Projects without Gosu files are unchanged.
+
+- `project_manage action=find_symbols` finds graph symbols by part of a name or glob, by file glob and by the fewest callers, most called first, without a chain of greps; it reads only and writes nothing.
+
 ## 0.9.93 - beta
 
 - `pr_impact` time limit. `report` takes `budget_seconds` (default 45, also a `project_manage` argument): a check that has not started when the time runs out is skipped and listed under "Left out by the time limit" and in `cut`; a function whose callers were not read shows "not read" instead of "new: nothing calls it yet".

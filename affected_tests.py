@@ -32,7 +32,8 @@ NOTE = ("Selection from the indexed import graph: tests that load code through s
         "suite before committing; run_all is true when a changed file can change every test (config, lockfile, "
         "unanalyzed code). Changed files and files committed after the last indexing are read from disk, so new "
         "files and imports count before reindexing; pytest fixtures link a test to the conftest.py that defines them.")
-TEST_SOURCES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".java", ".go")
+TEST_SOURCES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".java", ".go",
+                ".gs", ".gsx")
 _PATH_LITERAL = re.compile(r"""['"`]((?:\.{0,2}/)?[\w.-]+(?:/[\w.-]+)*\.(?:py|js|mjs|cjs|ts|mts|cts|java))['"`]""")
 _STRING_LITERAL = re.compile(r"""'([^'\n]*)'|"([^"\n]*)\"""")
 _IMPORT_STATEMENT = re.compile(r"(?:^|;)\s*(?:import|from)\s+([A-Za-z_]\w*(?:\.\w+)*)")
@@ -142,7 +143,7 @@ def _commands(root, tests):
         elif lower.endswith(".go"):
             folder, name = _nearest(root, path, ("go.mod",))
             groups[(folder or "", "go" if name else None)].append(path)
-        elif lower.endswith(".java"):
+        elif lower.endswith((".java", ".gs", ".gsx")):
             folder, name = _nearest(root, path, ("pom.xml", "build.gradle", "build.gradle.kts"))
             groups[(folder or "", "maven" if name == "pom.xml" else "gradle" if name else None)].append(path)
         else:
@@ -272,6 +273,8 @@ _TEST_CASES = {
     ".py": re.compile(r"^\s*(async\s+)?def\s+test\w*\s*\(|^\s*class\s+Test\w*|unittest\.TestCase", re.M),
     ".java": re.compile(r"@(Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate|RunWith|Suite)\b|"
                         r"\bstatic\s+\w*Test\s+suite\s*\(|\bextends\s+TestCase\b|\bvoid\s+test\w*\s*\("),
+    ".gs": re.compile(r"@(Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate|RunWith|Suite)\b|"
+                      r"\bextends\s+(\w+\.)*(TestClass|TestBase|TestCase)\b|^\s*function\s+test\w*\s*\(", re.M),
     ".go": re.compile(r"^func\s+(Test|Benchmark|Fuzz|Example)\w*\s*\(", re.M),
     "script": re.compile(r"\b(it|test|describe|suite)(\.\w+)?\s*\(|\bDeno\.test\b|\bnode:test\b|\bassert\b"),
 }
@@ -283,6 +286,7 @@ def _support(root, path):
     if os.path.basename(path) == "conftest.py":
         return True
     ext = os.path.splitext(path)[1].lower()
+    ext = ".gs" if ext == ".gsx" else ext
     pattern = _TEST_CASES.get(ext) or (_TEST_CASES["script"] if ext in TEST_SOURCES else None)
     source = _read(os.path.join(root, path))
     return bool(pattern and source and not pattern.search(source))

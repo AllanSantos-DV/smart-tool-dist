@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.93 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.94 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.93 install
+npx @allansantos-dev/smart-tool@0.9.94 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -325,6 +325,19 @@ Redirects) and Maintenance (Setup audit, Startup).
    resolves to the implementation registered with `AddSingleton<I, Impl>` (and the scoped and transient forms) when there
    is exactly one, and `entry_points` lists the functions the framework starts (`BackgroundService.ExecuteAsync`,
    `ServiceBase.OnStart`, `Application.OnStartup`).
+   Gosu (`.gs` classes, interfaces and enums, `.gsx` enhancements, `.gsp` programs, `.gst` templates) is read by the same
+   graph without the Gosu compiler: classes, enhancements, functions, constructors and properties (`property get/set`
+   and `var x : T as Name`) are symbols, and `graph` gives their callers, their calls and the tests that reach them. A
+   call is resolved when its receiver's type is written in the code (parameter, field, `var x : T` or `new T()`, a
+   declared result type), through `extends` and `implements`, and to an enhancement method of the receiver's type;
+   overloads are told apart by argument count; untyped lambda parameters and Java library types stay unresolved.
+   `affected_tests` knows Gosu tests (a class extending `TestClass`, `TestBase` or `TestCase`, `test*` functions, JUnit
+   annotations) and builds the Maven or Gradle command like it does for Java. Complexity, `docs generate` and
+   docstring checks do not read Gosu yet.
+   The Gosu reader is checked on the real sources of Gosu 1.0, 1.8, 1.14, 1.17 and 1.18 (no unreadable file in any of
+   them), including structures, annotations, delegates, nested and anonymous classes, enum constants, `reified`
+   and generic enhancements. Types that only exist at compile time (typeloader types, Guidewire-generated entity
+   classes) are external and stay unresolved, as does flow typing after `typeis`.
    Folders that hold the output of another tool stay searchable and are left out of the documentation with
    `project_manage action=scope docs_exclude=["poc/design/*-gerada/**", "poc/painel/ui/**"]` (globs relative to the
    project folder, `*` inside a name, `**` across folders, anchored to the project folder when they start with `./` or
@@ -492,6 +505,7 @@ Redirects) and Maintenance (Setup audit, Startup).
    decorators the entry points recognise, Spring mapping annotations (the class path is the prefix) and Express-style
    `app.get('/x', handler)` calls; a path that is not a plain string literal is listed with a null path and the reason, never
    guessed. A prefix given when a router is registered is not applied. It reads only and writes nothing.
+   `action=find_symbols` (`symbol`, `path`, `min_callers`, `limit`) finds functions, methods and classes of the code graph by part of a name (a glob when it has `*`, `?` or `[`), by file glob and by the fewest distinct functions that call them, most called first, with kind, file, lines and callers; it needs at least one filter. It reads only and writes nothing.
    `action=blocking_in_async` (`limit`) lists the calls that block the event loop inside a Python `async def` (`time.sleep`,
    the `requests` verbs, `urllib.request.urlopen`, `subprocess.run`, `call`, `check_call` and `check_output`,
    `open(...).read()` and `input()`) with file, line and the async function; a callable handed to `asyncio.to_thread` or
@@ -791,7 +805,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.93 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.94 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

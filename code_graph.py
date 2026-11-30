@@ -22,13 +22,14 @@ import project_identity
 import web_search_adapters
 import web_document_graph
 import code_graph_go
+import code_graph_gosu
 import code_graph_csharp
 import code_graph_powershell
 import code_graph_process
 import document_text
 
-VERSION = 7
-SOURCE_EXTENSIONS = ('.py','.go','.mod','.java','.cs','.ps1','.psm1','.js','.jsx','.ts','.tsx','.mjs','.cjs','.mts','.cts','.json','.html','.htm','.css','.scss','.sass','.less','.md','.markdown')
+VERSION = 8
+SOURCE_EXTENSIONS = ('.py','.go','.mod','.java','.cs','.gs','.gsx','.gst','.gsp','.ps1','.psm1','.js','.jsx','.ts','.tsx','.mjs','.cjs','.mts','.cts','.json','.html','.htm','.css','.scss','.sass','.less','.md','.markdown')
 MAX_OVERLAY_BYTES = 5 * 1024 * 1024
 MAX_FILES = 3000
 MAX_TEXT = 24 * 1024 * 1024
@@ -353,7 +354,7 @@ def _analyze_sources(files,sources,diagnostics,files_left_out):
     left_out={'files':files_left_out,'symbols':0,'edges':0}
     retryable=False
     paths=[f['path'] for f in files]
-    for output in (_guarded(_python_graph,sources),_javascript_graph(sources,paths),_java_graph(sources),_guarded(code_graph_go.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_csharp.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_powershell.analyze,sources,ANALYZER_LIMITS),_guarded(web_document_graph.analyze,sources,paths)):
+    for output in (_guarded(_python_graph,sources),_javascript_graph(sources,paths),_java_graph(sources),_guarded(code_graph_go.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_csharp.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_gosu.analyze,sources,ANALYZER_LIMITS),_guarded(code_graph_powershell.analyze,sources,ANALYZER_LIMITS),_guarded(web_document_graph.analyze,sources,paths)):
         for key in merged:merged[key].extend(output.get(key,[]))
         for kind,count in output.get('left_out',{}).items():left_out[kind]+=count
         retryable |= output.get('retryable',False)
