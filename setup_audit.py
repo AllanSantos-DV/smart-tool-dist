@@ -944,16 +944,16 @@ def _public(section):
 
 
 def check_browser_fetch():
-    """A finding when the last Camoufox browser download failed (no browser on disk) or could not refresh (the build
+    """A finding when the last Camoucat browser download failed (no browser on disk) or could not refresh (the build
     on disk is kept); the state file comes from the installer's browser step."""
     import browser_fetch_state
     record = browser_fetch_state.read_state()
     if not record or record.get("state") not in ("critical", "degraded"):
         return []
     failed = record["state"] == "critical"
-    detail = (f"The Camoufox browser download {'failed and no browser is on disk' if failed else 'could not refresh; the build on disk is kept'}: "
+    detail = (f"The Camoucat browser download {'failed and no browser is on disk' if failed else 'could not refresh; the build on disk is kept'}: "
               f"{record.get('reason', '')}")
-    return [_finding(f"browser_fetch_{record['state']}", "error" if failed else "warn", "project", "Camoufox browser",
+    return [_finding(f"browser_fetch_{record['state']}", "error" if failed else "warn", "project", "Camoucat browser",
                      detail, browser_fetch_state.STATE_PATH, record.get("next_action", ""))]
 
 

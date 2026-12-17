@@ -290,14 +290,14 @@ def _check():
         "playwright_mcp": bool(node and PLAYWRIGHT_MCP_CLI.is_file()),
         "browser_python": BROWSER_PYTHON.is_file(),
         "browser_packages": False,
-        "camoufox_browser": False,
+        "camoucat_browser": False,
         "chromium_browser": False,
         "moli_browser": _moli_ready(),
     }
     if status["browser_python"]:
         try:
             result = subprocess.run(
-                [str(BROWSER_PYTHON), "-c", "import camoufox, crawl4ai, playwright, truststore"],
+                [str(BROWSER_PYTHON), "-c", "import camoucat, crawl4ai, playwright, truststore"],
                 capture_output=True, check=False, timeout=30,
             )
             status["browser_packages"] = result.returncode == 0
@@ -310,13 +310,13 @@ def _check():
 
 _BROWSERS_PROBE = """
 import json, os
-from camoufox.pkgman import LAUNCH_FILE, OS_NAME, camoufox_path
+from camoucat.pkgman import LAUNCH_FILE, OS_NAME, camoucat_path
 from playwright.sync_api import sync_playwright
 found = {}
 try:
-    found["camoufox_browser"] = os.path.isfile(os.path.join(camoufox_path(download_if_missing=False), LAUNCH_FILE[OS_NAME]))
+    found["camoucat_browser"] = os.path.isfile(os.path.join(camoucat_path(download_if_missing=False), LAUNCH_FILE[OS_NAME]))
 except Exception:
-    found["camoufox_browser"] = False
+    found["camoucat_browser"] = False
 with sync_playwright() as playwright:
     found["chromium_browser"] = os.path.isfile(playwright.chromium.executable_path)
 print(json.dumps(found))
@@ -324,13 +324,19 @@ print(json.dumps(found))
 
 
 def _browser_executables():
-    """Both browsers must exist on disk: a download tool reporting success is not enough."""
+    """Both browsers must exist on disk: a download tool reporting success is not enough. A probe that cannot run
+    reports both missing, with the reason under `browser_probe_error`."""
+    missing = {"camoucat_browser": False, "chromium_browser": False}
     try:
         result = subprocess.run([str(BROWSER_PYTHON), "-c", _BROWSERS_PROBE], capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", check=False, timeout=60)
+    except subprocess.TimeoutExpired:
+        return {**missing, "browser_probe_error": "the browser probe did not finish in 60 s"}
+    try:
         return json.loads(result.stdout.strip().splitlines()[-1])
-    except (subprocess.TimeoutExpired, ValueError, IndexError):
-        return {"camoufox_browser": False, "chromium_browser": False}
+    except (ValueError, IndexError):
+        reason = result.stderr.strip()[-600:] or f"no output, exit code {result.returncode}"
+        return {**missing, "browser_probe_error": reason}
 
 
 def _link_existing_browser(existing, link):
@@ -373,10 +379,10 @@ def install(reuse_browser_runtime=None):
     if not _check()["browser_packages"]:
         _run([str(BROWSER_PYTHON), "-m", "pip", "install", "--disable-pip-version-check",
               "--no-input", "-r", str(BROWSER_DIR / "requirements.txt")],
-             label="Camoufox and Crawl4AI via pip", idle_s=600)
-    # Camoufox usa Firefox modificado; Crawl4AI usa Chromium via Playwright.
+             label="Camoucat and Crawl4AI via pip", idle_s=600)
+    # Camoucat usa Firefox modificado; Crawl4AI usa Chromium via Playwright.
     if not reuse_browser_runtime:
-        _run([str(BROWSER_PYTHON), str(BROWSER_DIR / "fetch_camoufox.py")], label="Camoufox browser (1.3 GB)",
+        _run([str(BROWSER_PYTHON), str(BROWSER_DIR / "fetch_camoucat.py")], label="Camoucat browser (1.3 GB)",
              idle_s=180, stream=True, attempts=3)
         _run([str(BROWSER_PYTHON), "-m", "playwright", "install", "chromium"],
              label="Chromium browser", idle_s=180, stream=True, attempts=3)
@@ -385,7 +391,7 @@ def install(reuse_browser_runtime=None):
     status = _check()
     if not all(status.values()):
         raise RuntimeError(f"Incomplete web runtime: {status}")
-    print(t("Smart Tool runtime installed: Node, open-websearch, TypeScript, Java, Angular, Playwright MCP, Camoufox, Crawl4AI and Moli."))
+    print(t("Smart Tool runtime installed: Node, open-websearch, TypeScript, Java, Angular, Playwright MCP, Camoucat, Crawl4AI and Moli."))
 
 
 def main():

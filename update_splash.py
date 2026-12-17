@@ -30,7 +30,7 @@ STEPS = (
     ("Downloading uv", i18n.N_("Downloading components…")),
     ("Preparing Python", i18n.N_("Preparing Python…")),
     ("TLS inspection", i18n.N_("Preparing Python…")),
-    ("Camoufox browser", i18n.N_("Checking the browsers…")),
+    ("Camoucat browser", i18n.N_("Checking the browsers…")),
     ("Chromium browser", i18n.N_("Checking the browsers…")),
     ("Older Smart Tool installation found", i18n.N_("Removing an older installation…")),
     ("Updating Smart Tool at", i18n.N_("Copying the new files…")),

@@ -1,6 +1,6 @@
 {
  "messages": {
-  "Camoufox browser": "Navegador Camoufox",
+  "Camoucat browser": "Navegador Camoucat",
   "failed and no browser is on disk": "falhou e não há navegador no disco",
   "could not refresh; the build on disk is kept": "não conseguiu atualizar; a versão que está no disco foi mantida",
   "Check the internet connection and run the Smart Tool update again; web searches that need the browser stay off until then.": "Confira a conexão com a internet e rode a atualização do Smart Tool de novo; as buscas na web que precisam do navegador ficam desligadas até lá.",
@@ -1009,7 +1009,7 @@
  "Another Smart Tool daemon is still active on the registered port; close it before updating.": "Outro daemon do Smart Tool ainda está ativo na porta registrada; encerre-o antes de atualizar.",
  "Older Smart Tool installation found at {folder}; removing it.": "Instalação mais antiga do Smart Tool encontrada em {folder}; removendo.",
  "Hooks in {path} now point to {target}.": "Os hooks em {path} agora apontam para {target}.",
- "Old Camoufox builds not pruned: prune_camoufox.py exited {code}.": "Versões antigas do Camoufox não foram removidas: prune_camoufox.py terminou com o código {code}.",
+ "Old Camoucat builds not pruned: prune_camoucat.py exited {code}.": "Versões antigas do Camoucat não foram removidas: prune_camoucat.py terminou com o código {code}.",
  "no output": "sem saída",
  "Daemon did not respond: {detail}": "O daemon não respondeu: {detail}",
  "Missing MCP tools: {tools}": "Ferramentas MCP ausentes: {tools}",
@@ -1042,7 +1042,7 @@
  "{label}: done.": "{label}: concluído.",
  "{error}; trying again.": "{error}; tentando de novo.",
  "{label}: waiting for {seconds}s...": "{label}: aguardando há {seconds}s...",
- "Smart Tool runtime installed: Node, open-websearch, TypeScript, Java, Angular, Playwright MCP, Camoufox, Crawl4AI and Moli.": "Runtime do Smart Tool instalado: Node, open-websearch, TypeScript, Java, Angular, Playwright MCP, Camoufox, Crawl4AI e Moli.",
+ "Smart Tool runtime installed: Node, open-websearch, TypeScript, Java, Angular, Playwright MCP, Camoucat, Crawl4AI and Moli.": "Runtime do Smart Tool instalado: Node, open-websearch, TypeScript, Java, Angular, Playwright MCP, Camoucat, Crawl4AI e Moli.",
  "Web runtime installation failed: {error}": "A instalação do runtime web falhou: {error}",
   "Not indexing {root}: it is {reason}. A project is the folder where the session started; pass that folder as project_root.": "Não estou indexando {root}: a pasta é {reason}. Um projeto é a pasta onde a sessão começou; passe essa pasta como project_root.",
   "Not indexing {root}: the session started in {home}, which is {home_reason}, not a project. Start the session inside the project folder.": "Não estou indexando {root}: a sessão começou em {home}, que não serve como projeto, pois é {home_reason}. Inicie a sessão dentro da pasta do projeto.",

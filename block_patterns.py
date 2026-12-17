@@ -1,8 +1,8 @@
 """Block patterns learned during operation: when the deterministic redirect rule lets a search or read run, the router
 model (review_model) reviews the call in the background (the agent never waits for it) and may propose a regex for calls that should
 go to Smart Tool. A proposal is checked (compiles, matches the call, how many logged calls it would have blocked; one
-that blocks more than BROAD_SHARE of them is discarded) and waits for a decision, in the setup screen or by an agent
-through project_manage (redirect_proposals, redirect_decide). An accepted pattern acts from then on, deterministically,
+that blocks more than BROAD_SHARE of them is discarded) and waits for the owner's decision in the setup screen
+(agents may list it with project_manage redirect_proposals, never decide it). An accepted pattern acts from then on, deterministically,
 after the rule's own exceptions (single files, commands changing files), in its mode: redirect sends the call to
 Smart Tool, instruct lets it run and tells the agent which smart_search call answers it.
 """
@@ -326,10 +326,13 @@ def review_later(tool_name, tool_input, rule_reason, metrics_path, redact, log):
     return True
 
 
-def decide_proposals(entry_ids, action, decided_by="user"):
+def decide_proposals(entry_ids, action):
     """accept moves proposals to accepted in mode redirect, instruct in mode instruct; reject moves them to rejected;
-    remove deletes accepted patterns. decided_by (user, or agent through project_manage) is stored with the decision.
-    All ids are decided in one write, or none when any id is unknown (ValueError naming it)."""
+    remove deletes accepted patterns. Only the setup screen calls it.
+    All ids are decided in one write, or none when any id is unknown (ValueError naming it).
+
+    Technical doc: docs/scope/technical/_root.md#block_patterns.py::decide_proposals
+    """
     if action not in DECISIONS:
         raise ValueError(f"Invalid action: use {', '.join(DECISIONS)}.")
     wanted = list(dict.fromkeys(entry_ids))
@@ -347,8 +350,8 @@ def decide_proposals(entry_ids, action, decided_by="user"):
         for entry_id in wanted:
             if DECISIONS[action]:
                 data["accepted"].append({**found[entry_id], "mode": DECISIONS[action], "accepted_at": now,
-                                         "accepted_by": decided_by})
+                                         "accepted_by": "user"})
             elif action == "reject":
-                data["rejected"].append({**found[entry_id], "rejected_by": decided_by})
+                data["rejected"].append({**found[entry_id], "rejected_by": "user"})
         _save(data)
         return data

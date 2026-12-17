@@ -7,11 +7,9 @@ as the agent would: machines whose policy forbids it (corporate IT blocking remo
 keep today's read-only behavior, and the reason is shown in the setup screen instead of an error. A server named
 `playwright` the user already registered is left untouched.
 
-Claude Code gets lazy_mcp_proxy.py around the real server as a stdio command: every session starts the registered
-servers, and a Node process kept idle in each session that never opens a browser cost about 97 MB of commit each. The
-proxy answers the handshake from the cache the probe writes (HANDSHAKE_PATH) and starts the real server on the first
-tool call. Codex keeps one stdio server set per conversation thread, so it gets a URL instead: the daemon serves the
-same tools at BRIDGE_PATH (browser_bridge.py) from one shared, lazily started server.
+Both clients get a URL: every session starts the registered stdio servers, so a Node process per session cost about
+97 MB of commit each. The daemon serves the same tools at BRIDGE_PATH (browser_bridge.py) from one shared, lazily
+started server, answering the handshake from the cache the probe writes (HANDSHAKE_PATH).
 
 Pages the agent opens are untrusted input. The server never exposes tools a page registers (WebMCP); the User-Agent of
 every request the browser makes ends with AGENT_UA_MARK, which the daemon refuses, so a page cannot steer the agent
@@ -39,15 +37,14 @@ import install_runtime
 import lazy_mcp_proxy
 import node_locator
 import paths
-import venv_launch
 
 SERVER = "playwright"
 CLI = install_runtime.PLAYWRIGHT_MCP_CLI
 STATUS_PATH = os.path.join(paths.DATA_DIR, "browser-control.json")
 OUTPUT_DIR = os.path.join(paths.DATA_DIR, "playwright-mcp")
 CONFIG_PATH = os.path.join(paths.DATA_DIR, "playwright-mcp.json")
+PROFILE_DIR = os.path.join(paths.DATA_DIR, "playwright-profile")
 HANDSHAKE_PATH = os.path.join(paths.DATA_DIR, "playwright-mcp-handshake.json")
-PROXY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lazy_mcp_proxy.py")
 AGENT_UA_MARK = "SmartToolAgentBrowser"
 MCP_PLAYWRIGHT_BUNDLE = install_runtime.NODE_DIR / "node_modules" / "playwright-core" / "lib" / "coreBundle.js"
 OUTPUT_MAX_BYTES = 100 * 1024 * 1024
@@ -79,35 +76,27 @@ def chromium():
     return lines[-2], lines[-1]
 
 
-def server_command():
-    """Absolute command line of the Playwright MCP server, as registered in the clients."""
+def server_command(persistent=False):
+    """Absolute command line of the Playwright MCP server.
+
+    Parameters: persistent (bool) keep the browser profile in PROFILE_DIR, where cookies and storage outlive the server
+    (only the shared server of the daemon asks for it, when the owner turned `browser_persistent_login` on); otherwise the
+    profile stays in memory.
+    Raises: RuntimeError when Node, the server or Chromium is missing.
+
+    Technical doc: docs/scope/technical/_root.md#browser_control.py::server_command
+    """
     node, _npm = install_runtime._node_commands()
     if not node:
         raise RuntimeError("Supported Node.js not found for Playwright MCP.")
     if not CLI.is_file():
         raise RuntimeError(f"Playwright MCP is not installed ({CLI}); reinstall Smart Tool.")
     executable, user_agent = chromium()
-    return [node, str(CLI), "--isolated", "--headless", "--no-webmcp", "--caps=", "--config", write_config(user_agent),
+    profile = ["--user-data-dir", PROFILE_DIR] if persistent else ["--isolated"]
+    if persistent:
+        os.makedirs(PROFILE_DIR, exist_ok=True)
+    return [node, str(CLI), *profile, "--headless", "--no-webmcp", "--caps=", "--config", write_config(user_agent),
             "--executable-path", executable, "--output-dir", OUTPUT_DIR, "--output-max-size", str(OUTPUT_MAX_BYTES)]
-
-
-def _console_python():
-    python = sys.executable
-    if os.path.basename(python).lower() == "pythonw.exe":
-        python = os.path.join(os.path.dirname(python), "python.exe")
-    return python
-
-
-def lazy_command(command):
-    """The command registered in the clients: lazy_mcp_proxy.py around command, the real server line, answering from
-    HANDSHAKE_PATH until a tool call needs the real one. It runs on the base interpreter of this installation's venv,
-    which `lazy_environment` points at the venv, so each client session holds one proxy process instead of two."""
-    return [venv_launch.direct(_console_python())[0], PROXY, "--handshake", HANDSHAKE_PATH, "--", *command]
-
-
-def lazy_environment():
-    """Environment variables registered with `lazy_command` (empty outside a Windows venv)."""
-    return venv_launch.direct(_console_python())[1]
 
 
 def is_agent_browser(headers):
@@ -131,7 +120,7 @@ def probe(command, timeout=PROBE_TIMEOUT_S, handshake_path=None):
     """Starts the server over stdio, opens about:blank and closes it, as an agent's first call would.
     Returns None when the browser opened, else the reason it did not (a policy block, a crash, a timeout). With
     handshake_path, a successful probe also saves the server's initialize result and tool list there, the cache
-    lazy_mcp_proxy answers from."""
+    the bridge answers from."""
     with tempfile.TemporaryDirectory(prefix="st-browser-probe-", ignore_cleanup_errors=True) as workdir:
         return _probe(command, workdir, timeout, handshake_path)
 
@@ -231,39 +220,36 @@ def _entry(client):
 
 
 def bridge_url():
-    """URL of the daemon's Playwright MCP endpoint, on the address of the smart-tool entry Codex already holds (the
-    daemon keeps that one current at every start). RuntimeError when Codex holds no smart-tool entry."""
-    held = endpoint_sync.registrations().get("codex")
+    """URL of the daemon's Playwright MCP endpoint, on the address of the smart-tool entry a client already holds (the
+    daemon keeps those current at every start). RuntimeError when no client holds a smart-tool entry."""
+    held = next((url for url in endpoint_sync.registrations().values() if url), None)
     if not held:
-        raise RuntimeError(f"Codex has no {endpoint_sync.SERVER} MCP entry to take the daemon's address from; "
-                           f"register {endpoint_sync.SERVER} in Codex first.")
+        raise RuntimeError(f"No client has a {endpoint_sync.SERVER} MCP entry to take the daemon's address from; "
+                           f"register {endpoint_sync.SERVER} in Claude Code or Codex first.")
     parts = urllib.parse.urlsplit(held)
     return f"{parts.scheme}://{parts.netloc}{BRIDGE_PATH}"
 
 
 def registered_executables(client):
-    """Executables the client's `playwright` server needs: the registered command and, behind lazy_mcp_proxy, the real
-    server's too; an empty list when it is not registered or is a URL (served by the daemon, nothing to launch)."""
+    """Executables the client's `playwright` server needs: the registered command; an empty list when it is not
+    registered or is a URL (served by the daemon, nothing to launch)."""
     entry = _entry(client)
     command = entry.get("command") if entry else None
-    if not isinstance(command, str):
-        return []
-    args = entry.get("args") if isinstance(entry.get("args"), list) else []
-    real = args[args.index("--") + 1] if "--" in args and args.index("--") + 1 < len(args) else None
-    return [command] + ([real] if isinstance(real, str) else [])
+    return [command] if isinstance(command, str) else []
+
+
+def _is_bridge_url(entry):
+    """Whether the entry is a URL of the daemon's Playwright route, the only kind of URL Smart Tool registers."""
+    url = entry.get("url") if entry else None
+    return isinstance(url, str) and urllib.parse.urlsplit(url).path == BRIDGE_PATH
 
 
 def _registration_usable(client):
-    """Whether the client's registration is the current kind and the handshake cache it needs is readable. Claude Code:
-    through lazy_mcp_proxy, which answers from that cache. Codex: the URL of the daemon now running, whose bridge
-    answers from it. A registration of an older version (the Node server directly, a Codex stdio command) or a lost
-    cache both need ensure."""
+    """Whether the client's registration is the URL of the daemon now running and the handshake cache its bridge
+    answers from is readable. A registration of an older kind (a stdio command) or a lost cache both need ensure."""
     entry = _entry(client) or {}
     try:
-        if client == "codex":
-            if entry.get("url") != bridge_url():
-                return False
-        elif PROXY not in (entry.get("args") or []):
+        if entry.get("url") != bridge_url():
             return False
         lazy_mcp_proxy.load_handshake(HANDSHAKE_PATH)
     except RuntimeError:
@@ -279,7 +265,7 @@ def heal(log=None):
     refreshed = {}
     for client in ("claude", "codex"):
         entry = _entry(client) or {}
-        managed = isinstance(entry.get("command"), str) or (client == "codex" and isinstance(entry.get("url"), str))
+        managed = isinstance(entry.get("command"), str) or _is_bridge_url(entry)
         ours = status().get(client, {}).get("state") in ("registered", "undenied")
         if ours and managed and not (all(node_locator.exists(path) for path in registered_executables(client))
                                      and _registration_usable(client)):
@@ -364,15 +350,12 @@ def deny_unsafe_tools(client):
         raise ValueError(f"Client without MCP registration: {client!r}")
 
 
-def register_command(client, command, env=None):
-    """Official CLI command that registers a stdio server (Claude Code: user scope, every project) with env. The server
-    name goes before `--env`, whose values Claude Code reads up to the next option, so a name after it was taken for a
-    variable."""
-    variables = [part for name, value in (env or {}).items() for part in ("--env", f"{name}={value}")]
+def register_command(client, url):
+    """Official CLI command that registers the HTTP server at url (Claude Code: user scope, every project)."""
     if client == "claude":
-        return ["claude", "mcp", "add", "--scope", "user", SERVER, *variables, "--", *command]
+        return ["claude", "mcp", "add", "--transport", "http", "--scope", "user", SERVER, url]
     if client == "codex":
-        return ["codex", "mcp", "add", SERVER, *variables, "--", *command]
+        return ["codex", "mcp", "add", SERVER, "--url", url]
     raise ValueError(f"Client without MCP registration: {client!r}")
 
 
@@ -404,14 +387,13 @@ def _clip(text, limit=300):
     return text if len(text) <= limit else text[:limit // 3] + " ... " + text[-(limit - limit // 3 - 5):]
 
 
-def _add(client, command):
-    """Registers the server whose real command line is command: Codex by the URL of the daemon's bridge, its
-    config.toml edited in place (its CLI rewrites the whole file and drops other tools' comments); Claude Code as a
-    stdio lazy_command through its CLI."""
+def _add(client):
+    """Registers the server by the URL of the daemon's bridge: Codex with its config.toml edited in place (its CLI
+    rewrites the whole file and drops other tools' comments), Claude Code through its CLI."""
     if client == "codex":
         codex_config.set_server(_codex_config(), SERVER, {"url": bridge_url()})
     else:
-        endpoint_sync.run_cli(register_command(client, lazy_command(command), lazy_environment()))
+        endpoint_sync.run_cli(register_command(client, bridge_url()))
 
 
 def _remove(client):
@@ -445,8 +427,9 @@ def ensure(client, log=None):
     web_search. A registration whose DENIED_TOOLS cannot be denied in the client is removed too; when even that fails
     the state is `undenied` (the next call retries it as ours). Only an unreadable status file raises (ValueError).
     log (optional) also gets the reason."""
+    entry = _entry(client) or {}
     ours = status().get(client, {}).get("state") in ("registered", "undenied")
-    if registered().get(client) and not ours:
+    if registered().get(client) and not (ours and (_is_bridge_url(entry) or not isinstance(entry.get("url"), str))):
         return _record(client, "kept", "a playwright MCP server you registered is kept")
     try:
         command = server_command()
@@ -460,7 +443,7 @@ def ensure(client, log=None):
             if ours and client == "claude":
                 set_claude_deny(False)
             return _record(client, "unavailable", problem[:300], log)
-        _add(client, command)
+        _add(client)
         if not registered().get(client):
             return _record(client, "unavailable", "the registration finished, but the server did not appear in the "
                            "client's configuration", log)

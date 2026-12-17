@@ -35,7 +35,7 @@ TASK_SCRIPT = Path(paths.DATA_DIR) / "tray-start.vbs"
 MANIFEST = ".install-manifest.json"
 DEPENDENCY_INPUTS = ("requirements.txt", "install_runtime.py", "node_locator.py", "web_adapters/node/package.json",
                      "web_adapters/node/package-lock.json", "web_adapters/browser/requirements.txt",
-                     "web_adapters/browser/fetch_camoufox.py", "web_adapters/browser/ranged_download.py")
+                     "web_adapters/browser/fetch_camoucat.py", "web_adapters/browser/ranged_download.py")
 DEPENDENCY_STAMP = ".dependencies.sha256"
 REGISTRY = Path(paths.DATA_DIR) / "daemon.json"
 BLOCKED = {"__pycache__", ".token-guard", ".git", ".pytest_cache", ".data", ".artifacts", ".claude", ".vscode",
@@ -374,22 +374,22 @@ def dependencies_current(target, python):
             and runtime_complete(target, python))
 
 
-def refresh_camoufox(target):
-    """Runs target's `fetch_camoufox.py` while the daemon is still up, so a newer browser build for the same library
-    version arrives on every update. Camoufox installs each build in its own folder and switches the active one only
+def refresh_camoucat(target):
+    """Runs target's `fetch_camoucat.py` while the daemon is still up, so a newer browser build for the same library
+    version arrives on every update. Camoucat installs each build in its own folder and switches the active one only
     after the download checks out, so the running browser keeps its files; with no newer build it only looks up the
     releases."""
     browser = target / "web_adapters" / "browser"
-    subprocess.run([str(browser / ".venv" / "Scripts" / "python.exe"), str(browser / "fetch_camoufox.py")], check=True)
+    subprocess.run([str(browser / ".venv" / "Scripts" / "python.exe"), str(browser / "fetch_camoucat.py")], check=True)
 
 
-def prune_camoufox(target):
-    """Runs target's `prune_camoufox.py` after a verified update, so the Camoufox builds older than the active one leave
+def prune_camoucat(target):
+    """Runs target's `prune_camoucat.py` after a verified update, so the Camoucat builds older than the active one leave
     the user's cache. The update is already complete, so a failure is reported, not rolled back."""
     browser = target / "web_adapters" / "browser"
-    result = subprocess.run([str(browser / ".venv" / "Scripts" / "python.exe"), str(browser / "prune_camoufox.py")])
+    result = subprocess.run([str(browser / ".venv" / "Scripts" / "python.exe"), str(browser / "prune_camoucat.py")])
     if result.returncode:
-        print(t("Old Camoufox builds not pruned: prune_camoufox.py exited {code}.", code=result.returncode), file=sys.stderr)
+        print(t("Old Camoucat builds not pruned: prune_camoucat.py exited {code}.", code=result.returncode), file=sys.stderr)
 
 
 def install_dependencies(target, python):
@@ -538,7 +538,7 @@ def _update(args, target, files, existed, python, pythonw):
     """Replaces the installed files, dependencies and daemon, restoring the previous version on any failure."""
     run_deps = not args.skip_deps and not dependencies_current(target, python)
     if not args.skip_deps and not run_deps:
-        refresh_camoufox(target)
+        refresh_camoucat(target)
     stop_processes(target)
     if not args.no_start:
         wait_port_free(target)
@@ -583,7 +583,7 @@ def _update(args, target, files, existed, python, pythonw):
         (target / DEPENDENCY_STAMP).write_text(dependency_digest(SOURCE), encoding="utf-8")
     shutil.rmtree(backup)
     if not args.skip_deps and not args.no_start:
-        prune_camoufox(target)
+        prune_camoucat(target)
 
 
 if __name__ == "__main__":

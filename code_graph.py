@@ -10,6 +10,7 @@ import json
 import os
 import posixpath
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -36,6 +37,8 @@ MAX_TEXT = 24 * 1024 * 1024
 MAX_SYMBOLS = 100000
 MAX_EDGES = 250000
 ANALYZER_LIMITS = {'symbols': MAX_SYMBOLS, 'edges': MAX_EDGES}
+ISOLATE_ABOVE_CHARS = 1024 * 1024
+ISOLATED_TIMEOUT_S = 1800
 _CACHE = collections.OrderedDict()
 _LOCK = threading.Lock()
 _ANALYSIS_SLOTS = threading.BoundedSemaphore(2)
@@ -312,8 +315,23 @@ def _java_graph(sources):
         return {'diagnostics':[{'path':'Java','reason':str(exc)[:250]}],'parsed':[],'retryable':True}
 
 
+def _analyze_sources_isolated(files,sources,diagnostics,files_left_out):
+    """`_analyze_sources`, run in a child process that exits when the analysis ends once the sources hold at least
+    ISOLATE_ABOVE_CHARS characters: the syntax trees of a large project take hundreds of megabytes that the daemon's
+    allocator would keep after the analysis. Smaller projects are analyzed in this process, where a child's start-up
+    would cost more than the analysis. Raises RuntimeError with the child's last error lines when it fails."""
+    if sum(map(len,sources.values()))<ISOLATE_ABOVE_CHARS:
+        return _analyze_sources(files,sources,diagnostics,files_left_out)
+    request=json.dumps({'files':files,'sources':sources,'diagnostics':diagnostics,'files_left_out':files_left_out})
+    process=subprocess.run([sys.executable,str(Path(__file__).resolve())],input=request,capture_output=True,text=True,
+        encoding='utf-8',timeout=ISOLATED_TIMEOUT_S,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    if process.returncode!=0:
+        raise RuntimeError('The map analysis process failed: '+'\n'.join((process.stderr or '').strip().splitlines()[-5:]))
+    return json.loads(process.stdout)
+
+
 def _analyze(path):
-    return _analyze_sources(*_snapshot(path))
+    return _analyze_sources_isolated(*_snapshot(path))
 
 
 def _guarded(analyzer,sources,*rest):
@@ -732,7 +750,7 @@ def build_overlay(root,changes,view_id=None,shared=False):
         if not _ANALYSIS_SLOTS.acquire(timeout=3):
             raise RuntimeError('Two map analyses are in progress. Wait for them to finish and retry.')
         try:
-            cached=_analyze_sources(list(by_path.values()),sources,diagnostics,files_left_out)
+            cached=_analyze_sources_isolated(list(by_path.values()),sources,diagnostics,files_left_out)
         finally:
             _ANALYSIS_SLOTS.release()
         if not cached['retryable']:
@@ -742,3 +760,7 @@ def build_overlay(root,changes,view_id=None,shared=False):
     data=dict(cached) if shared else copy.deepcopy(cached)
     data.update(selected=inventory['selected'],source='indexed_snapshot_with_working_tree',overlaid=[r for r,_h in overlaid])
     return data
+
+
+if __name__=='__main__':
+    sys.stdout.write(json.dumps(_analyze_sources(**json.load(sys.stdin))))

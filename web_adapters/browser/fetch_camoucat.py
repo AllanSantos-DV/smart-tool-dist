@@ -1,12 +1,12 @@
-"""`camoufox fetch` for the installer. camoufox 0.5.6 prints a failed download and still exits 0, so the error is
+"""`camoucat fetch` for the installer. the camoucat fetch command can print a failed download and still exit 0, so the error is
 caught here and turned into a failing exit, and the browser executable must exist afterwards. The 1.3 GB download
-goes through ranged_download (Range requests that resume after a dropped or stalled connection; camoufox still checks
+goes through ranged_download (Range requests that resume after a dropped or stalled connection; camoucat still checks
 the sha256), its other requests get a timeout (requests passes None, which also overrides socket.setdefaulttimeout),
 and progress is printed as plain lines (the rich bar stays invisible in a pipe). The download has a hard time limit,
 and its lifecycle (start, progress, completion, failure) goes to `browser-fetch.log`, the Windows notification and the
-state file the setup audit reads. A release lookup that fails (camoufox prints it and goes on) counts as a failed refresh. A failed refresh while a browser build is already on disk keeps that build and ends
+state file the setup audit reads. A release lookup that fails (camoucat prints it and goes on) counts as a failed refresh, and so does an update error that ends camoucat's fetch with an exit (its fetch_public turns the error into SystemExit(1)). A failed refresh while a browser build is already on disk keeps that build and ends
 as "degraded"; with no build the state is "critical" and it fails. Failure, degraded and completion notices stay until
-dismissed. Each download attempt has a 60 second timeout and at most three retries follow the first try.
+dismissed. Each download request has a 60 second timeout, and the installer makes up to three attempts in all.
 SMART_TOOL_BROWSER_OFFLINE=1 skips the network and uses the copy on disk (unset, "", 0 and false leave it off, any other
 value stops with an error). requests trusts only certifi's bundle, so on a network that inspects TLS with a corporate
 root CA its release lookups fail; the Windows certificate store is used instead (truststore), unless the user already
@@ -17,10 +17,11 @@ import time
 from io import BytesIO
 from pathlib import Path
 
-import camoufox.__main__ as camoufox_cli
+import camoucore.camoucat.__main__ as camoucat_cli
 import requests
-from camoufox import pkgman
-from camoufox.exceptions import UnsupportedVersion
+from camoucat import pkgman
+from camoucat.exceptions import UnsupportedVersion
+from camoucore.launcher import pkgman as core_pkgman
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 import browser_fetch_state as fetch_state
@@ -33,8 +34,8 @@ TOTAL_TIMEOUT_S = 45 * 60
 OFFLINE_VARIABLE = "SMART_TOOL_BROWSER_OFFLINE"
 CA_VARIABLES = ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE")
 REPORT_EVERY_MB = 50
-_update = camoufox_cli.CamoufoxUpdate.update
-_list_versions = camoufox_cli.list_available_versions
+_update = camoucat_cli.CamoucatUpdate.update
+_list_versions = pkgman.PKGMAN.list_available_versions
 _get = requests.get
 failures = []
 _download = {"started_at": None, "deadline": None}
@@ -80,14 +81,14 @@ def _get_with_timeout(*args, **kwargs):
 
 
 def _recording_lookup(*args, **kwargs):
-    """The release lookup of `camoufox sync` catches and prints its own errors; recording the failure of the repository
-    that `camoufox fetch` installs from by default lets the refresh end as degraded instead of looking like a run that found
+    """The release lookup of `camoucat sync` catches and prints its own errors; recording the failure of the repository
+    that `camoucat fetch` installs from by default lets the refresh end as degraded instead of looking like a run that found
     nothing newer. A failure of the other repositories does not matter to the build that gets installed."""
     try:
         return _list_versions(*args, **kwargs)
     except Exception as exc:
         name = getattr(kwargs.get("repo_config"), "name", None)
-        if name is None or name == camoufox_cli.RepoConfig.get_default_name():
+        if name is None or name == pkgman.RepoConfig.get_default_name():
             failures.append(exc)
         raise
 
@@ -104,7 +105,7 @@ def installed_executable():
     """The browser executable, without the download that launch_path() starts when it is missing. A build the library
     no longer supports counts as missing: it cannot be launched and a fetch replaces it."""
     try:
-        executable = Path(pkgman.camoufox_path(download_if_missing=False)) / pkgman.LAUNCH_FILE[pkgman.OS_NAME]
+        executable = Path(pkgman.camoucat_path(download_if_missing=False)) / pkgman.LAUNCH_FILE[pkgman.OS_NAME]
     except UnsupportedVersion as exc:
         raise FileNotFoundError(f"the build on disk is not supported ({exc})") from exc
     if not executable.is_file():
@@ -129,7 +130,7 @@ def require_installed():
         next_action = i18n.t("Run the Smart Tool update with a network connection: it downloads the browser.")
         fetch_state.write_state("critical", reason, next_action)
         fetch_state.log("failed", reason=reason, next=next_action)
-        sys.exit(f"Camoufox browser not on disk: {exc}. {next_action}")
+        sys.exit(f"Camoucat browser not on disk: {exc}. {next_action}")
 
 
 def _report_failure(exc):
@@ -144,12 +145,12 @@ def _report_failure(exc):
         fetch_state.log("degraded", reason=reason, build=build, next=next_action)
         _notify("browser-fetch-degraded", i18n.t("Smart Tool kept its current browser"), [reason[:160], next_action],
                 persistent=True)
-        print(f"Camoufox not refreshed ({reason}); using {build}: {copy}", flush=True)
+        print(f"Camoucat not refreshed ({reason}); using {build}: {copy}", flush=True)
         return
     next_action = i18n.t("Check the internet connection and run the Smart Tool update again; web searches that need "
                          "the browser stay off until then.")
     _record_critical(reason, next_action)
-    sys.exit(f"Camoufox download failed: {reason}")
+    sys.exit(f"Camoucat download failed: {reason}")
 
 
 def _record_critical(reason, next_action):
@@ -184,7 +185,7 @@ def _offline():
     fetch_state.log("offline", copy=str(copy), build=build, next=next_action)
     _notify("browser-fetch-degraded", i18n.t("Smart Tool kept its current browser"), [reason, next_action],
             persistent=True)
-    print(f"Camoufox offline mode; using {build}: {copy}", flush=True)
+    print(f"Camoucat offline mode; using {build}: {copy}", flush=True)
 
 
 def _offline_requested():
@@ -207,25 +208,29 @@ def main():
         return _offline()
     trust_system_certificates()
     requests.get = _get_with_timeout
-    pkgman.webdl = _ranged_webdl
-    camoufox_cli.CamoufoxUpdate.update = _recording_update
-    camoufox_cli.list_available_versions = _recording_lookup
+    core_pkgman.webdl = _ranged_webdl
+    camoucat_cli.CamoucatUpdate.update = _recording_update
+    pkgman.PKGMAN.list_available_versions = _recording_lookup
     fetch_state.log("check", copy=str(_installed_or_none() or "none"))
-    camoufox_cli.cli.main(["fetch"], standalone_mode=False)
+    try:
+        camoucat_cli.cli.main(["fetch"], standalone_mode=False)
+    except SystemExit:
+        if not failures:
+            raise
     if failures:
         return _report_failure(failures[-1])
     try:
         executable = installed_executable()
     except Exception as exc:
-        _report_failure(RuntimeError(f"Camoufox is not installed after the download: {exc}"))
-        sys.exit(f"Camoufox is not installed after the download: {exc}")
+        _report_failure(RuntimeError(f"Camoucat is not installed after the download: {exc}"))
+        sys.exit(f"Camoucat is not installed after the download: {exc}")
     build = pkgman.installed_verstr()
     fetch_state.write_state("ok", build=build)
     if _download["started_at"] is not None:
         seconds = round(time.monotonic() - _download["started_at"])
         fetch_state.log("done", build=build, seconds=seconds)
         _notify("browser-fetch-done", i18n.t("Smart Tool browser is ready"), [build], persistent=True)
-    print(f"Camoufox {build} ready: {executable}", flush=True)
+    print(f"Camoucat {build} ready: {executable}", flush=True)
 
 
 if __name__ == "__main__":

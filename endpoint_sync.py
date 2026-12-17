@@ -16,7 +16,9 @@ import codex_config
 import node_locator
 
 SERVER = "smart-tool"
-_CODEX_URL_RE = re.compile(r'(\[mcp_servers\.smart-tool\][^\[]*?\burl\s*=\s*")http://127\.0\.0\.1:\d+(/mcp")')
+SERVED_PATHS = {SERVER: "/mcp", "playwright": "/playwright/mcp"}
+_CODEX_URL_RES = [re.compile(rf'(\[mcp_servers\.{name}\][^\[]*?\burl\s*=\s*")http://127\.0\.0\.1:\d+({path})"')
+                  for name, path in SERVED_PATHS.items()]
 
 
 def _home(*parts):
@@ -39,28 +41,33 @@ def claude_json():
     return os.path.join(custom, ".claude.json") if custom else _home(".claude.json")
 
 
-def _rebase(url, base):
+def _rebase(url, base, path):
+    """url on the daemon's address in base when it is a loopback URL of the daemon's route `path`; any other URL
+    (another server of the user's under the same name) is returned as it is."""
     parsed = urllib.parse.urlsplit(url)
-    if parsed.hostname != "127.0.0.1":
+    if parsed.hostname != "127.0.0.1" or parsed.path != path:
         return url
     return urllib.parse.urlunsplit(urllib.parse.urlsplit(base)[:2] + parsed[2:])
 
 
 def _claude_mcp(text, base):
     data = json.loads(text)
-    entry = (data.get("mcpServers") or {}).get(SERVER) if isinstance(data, dict) else None
-    if not isinstance(entry, dict) or not isinstance(entry.get("url"), str):
-        return None
-    new = _rebase(entry["url"], base)
-    if new == entry["url"]:
-        return None
-    entry["url"] = new
-    return json.dumps(data, indent=2, ensure_ascii=False)
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    changed = False
+    for name, path in SERVED_PATHS.items():
+        entry = (servers or {}).get(name)
+        if isinstance(entry, dict) and isinstance(entry.get("url"), str):
+            new = _rebase(entry["url"], base, path)
+            changed |= new != entry["url"]
+            entry["url"] = new
+    return json.dumps(data, indent=2, ensure_ascii=False) if changed else None
 
 
 def _codex_mcp(text, base):
     port = urllib.parse.urlsplit(base).port
-    new = _CODEX_URL_RE.sub(lambda m: f"{m.group(1)}http://127.0.0.1:{port}{m.group(2)}", text, count=1)
+    new = text
+    for pattern in _CODEX_URL_RES:
+        new = pattern.sub(lambda m: f'{m.group(1)}http://127.0.0.1:{port}{m.group(2)}"', new, count=1)
     return new if new != text else None
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Navegador Camoufox residente: uma instância, abas reaproveitadas, protocolo JSON por linha.
+"""Navegador Camoucat residente: uma instância, abas reaproveitadas, protocolo JSON por linha.
 
 Entrada (stdin): {"id": str, "engine": "google|duckduckgo|startpage", "query": str, "num": int, "expires_at": epoch}
 Saída (stdout): {"ready": true} ao subir; depois {"id": str, "results": [...]} ou
@@ -139,7 +139,7 @@ class Service:
             self.pages.put_nowait(await self._new_page())
 
     async def _new_page(self):
-        # Opening several tabs at once hangs Camoufox navigations; tabs are created one at a time.
+        # Opening several tabs at once hangs Camoucat navigations; tabs are created one at a time.
         async with self.page_lock:
             page = await asyncio.wait_for(self.context.new_page(), PAGE_OP_TIMEOUT_S)
             await asyncio.wait_for(page.goto("about:blank"), PAGE_OP_TIMEOUT_S)
@@ -250,13 +250,16 @@ def emit(message):
     sys.stdout.flush()
 
 
-async def main():
-    from camoufox.async_api import AsyncCamoufox
-    import fetch_camoufox
+LAUNCH_OPTIONS = {"headless": True, "telemetry": False}
 
-    fetch_camoufox.require_installed()
+
+async def main():
+    from camoucat.async_api import AsyncCamoucat
+    import fetch_camoucat
+
+    fetch_camoucat.require_installed()
     loop = asyncio.get_running_loop()
-    browser = await AsyncCamoufox(headless=True).__aenter__()
+    browser = await AsyncCamoucat(**LAUNCH_OPTIONS).__aenter__()
     browser.on("disconnected", lambda *_: os._exit(1))
     state = None
     try:

@@ -15,6 +15,7 @@ from collections import Counter
 
 import atomic_io
 import code_graph
+import doc_extras
 import index_profile
 import index_scope
 
@@ -186,6 +187,21 @@ def summary(rule, graph, read):
                                                                                         order[item[0][1]]))],
             "unassigned": [{"folder": folder, "files": n} for folder, n in unassigned.most_common(MAX_UNASSIGNED)],
             "unassigned_files": files[None], "truncated": bool(graph.get("truncated")), "left_out": graph["left_out"]}
+
+
+def mermaid(answer):
+    """The layers of a `report` answer drawn as a Mermaid flowchart, without a fence: a box per layer with its file and
+    symbol counts, highest layer first, and an arrow per direction of calls between two layers, `up` ones marked against
+    the declared order.
+
+    Parameters: answer (dict) what `report` returns ('layers' and 'calls_between').
+    Returns: str flowchart text; a single box when the answer holds no layer.
+    """
+    boxes = {layer["name"]: f"{layer['name']} ({layer['files']} files, {layer['symbols']} symbols)"
+             for layer in answer["layers"]}
+    edges = [(boxes[call["from"]], boxes[call["to"]], f"{call['calls']} calls" + (" up" if call["direction"] == "up" else ""))
+             for call in answer["calls_between"]]
+    return "\n".join(doc_extras.flowchart(list(boxes.values()) or ["no layer"], edges))
 
 
 def report(root, layers=None, confirm=False, view_id=None):

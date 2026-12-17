@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.94 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.95 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -87,7 +87,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 
 - Windows 10 or 11 (x64) and Node.js 18 or newer for `npx`. Python is not needed: the installer brings its own.
 - About 2 GB of downloads and 4 GB of disk on first install: Python 3.12 and its packages, Node.js when no
-  supported version is installed, and the browsers for pages that need JavaScript (Camoufox alone is a 1.3 GB
+  supported version is installed, and the browsers for pages that need JavaScript (Camoucat alone is a 1.3 GB
   download; the installer shows its progress).
 - An OpenAI-compatible model API for embeddings and small chat calls (OpenAI, OpenRouter, a LiteLLM proxy, Ollama...).
   Web search works without it; smart_search falls back to lexical search.
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.94 install
+npx @allansantos-dev/smart-tool@0.9.95 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -187,13 +187,10 @@ Redirects) and Maintenance (Setup audit, Startup).
    `browser_run_code_unsafe`, which runs arbitrary JavaScript in the server process, is denied in the client
    (`permissions.deny` in `~/.claude/settings.json`, `disabled_tools` in `~/.codex/config.toml`); if it cannot be
    denied, the server is not registered. A `playwright` server you registered yourself is never touched. Remove it with
-   `claude mcp remove playwright -s user` / `codex mcp remove playwright`. Claude Code's registered command is a small
-   stdio proxy (`lazy_mcp_proxy.py`, standard library only) that answers the handshake and the tool list from a cache
-   the probe writes and starts the Node server on the first tool call, so a session that never opens a browser does
-   not keep a 97 MB Node process; it ends with the session. The browser tools reach Codex through the daemon URL
-   (`url = "<daemon>/playwright/mcp"` in `~/.codex/config.toml`, next to the smart-tool entry) instead of one proxy per
-   conversation thread: the daemon answers the handshake from the same cache and starts one shared Node server on the
-   first tool call, with a browser context of its own for each Codex thread, and stops it after an hour without calls.
+   `claude mcp remove playwright -s user` / `codex mcp remove playwright`. Both clients reach the browser tools through the daemon URL
+   (`url = "<daemon>/playwright/mcp"` in `~/.claude.json` and `~/.codex/config.toml`, next to the smart-tool entry)
+   instead of one Node process per session: the daemon answers the handshake from a cache the probe writes and starts one shared Node server on the
+   first tool call, with a browser context of its own for each session, and stops it after `browser_idle_minutes` (default 15) without calls. By default its profile is in memory, so nothing a session logs into outlives it; `"browser_persistent_login": true` in `config.json` keeps the profile in `playwright-profile` of the data folder instead, so a login made in one session is there for the next sessions and after a restart (every session of the shared server then shares those cookies; delete that folder to forget them).
 
    **Who asked for a web search**: every provider call in `~/.smart-tool/data/web-search-health.jsonl` and every
    record of `research-metrics.jsonl` made for a `web_search` carries `requester`: `client`, `mcp_session` (first 12
@@ -230,7 +227,7 @@ Redirects) and Maintenance (Setup audit, Startup).
      did next. With **Block patterns proposed by a
      model** on (default), the scope model reviews, in the background, bulk reads the rule could not measure and
      proposes regex patterns, each checked against the logged calls; a pattern acts only after it is accepted, by you
-     on the setup screen or by an agent through `project_manage action=redirect_decide`. An accepted pattern either
+     on the setup screen (an agent can list the proposals with `project_manage action=redirect_proposals`, never decide them). An accepted pattern either
      redirects or, as **Tip only**, lets the call run and gives the agent the `smart_search` call that answers it.
    - **Advise only**: the native tool runs; the agent receives the same advice next to the result and decides.
    - **Off**: no routing.
@@ -277,7 +274,8 @@ Redirects) and Maintenance (Setup audit, Startup).
    domain, data access), each by path globs and annotations, as import-linter's layers contract, ArchUnit and
    dependency-cruiser define them. Without a rule it suggests one from folder names (`cmd`, `handler`, `service`,
    `repository`...) and annotations (`@RestController`, `@Service`, `@app.route`...), with the calls between layers;
-   passing `layers` previews a rule and the same `layers` with `confirm=true` saves it to `.smart-tool/layers.json`.
+   passing `layers` previews a rule and the same `layers` with `confirm=true` saves it to `.smart-tool/layers.json`;
+   `format=mermaid` adds a flowchart of the layers and the calls between them, `up` calls marked against the order.
    `action=docs generate=true` writes `docs/scope` in the project from the code graph, without a model: a technical page
    per folder (a page per module when the folder has more than 150 public functions) with an entry per public function
    (anchor `path::name`, signature, first doc line, layer, callers, calls and the tests that reach it) and a Mermaid flow of the folders by layer; `functional.md` with each entry point (the
@@ -505,7 +503,9 @@ Redirects) and Maintenance (Setup audit, Startup).
    decorators the entry points recognise, Spring mapping annotations (the class path is the prefix) and Express-style
    `app.get('/x', handler)` calls; a path that is not a plain string literal is listed with a null path and the reason, never
    guessed. A prefix given when a router is registered is not applied. It reads only and writes nothing.
-   `action=find_symbols` (`symbol`, `path`, `min_callers`, `limit`) finds functions, methods and classes of the code graph by part of a name (a glob when it has `*`, `?` or `[`), by file glob and by the fewest distinct functions that call them, most called first, with kind, file, lines and callers; it needs at least one filter. It reads only and writes nothing.
+   `action=structural_search` (`pattern`, `language`, `limit`) finds code by its syntax shape in the tracked Python, JavaScript or TypeScript files: `$NAME` is one expression (a name used twice must match equal code, so `$A and $A()` finds `x and x()` and not `x and y()`) and `$$$NAME` any run of arguments or statements; Python is matched on its syntax tree and JavaScript and TypeScript on tokens (`$NAME` is one operand: a name, literal or bracketed group with its `.member`, `(call)` and `[index]` suffixes), so strings and comments never match; each match has file, line, enclosing function, the first line of the match and what each metavariable stood for, and it writes nothing;
+   `action=dependency_docs` (`package`, optional `query`) names the pages that document a dependency at the version the manifests lock (the lockfile when it satisfies the range), `pinned` ones first (the registry's page of that version, its API documentation, the README at its tag) and the documentation link the package declares marked not pinned; with `query`, when the network use of `web_fetch` is available, it reads those pages and answers from them, and otherwise says why it did not; only the package name and version reach a registry; `license=true` also reads the license the registry declares for that version (npm, PyPI, crates.io), asking the same network use, and a package that declares none says so; a version range with no lockfile is shown as its lower bound and no page is `pinned`;
+   `action=find_symbols` (`symbol`, `path`, `min_callers`, `limit`) finds functions, methods and classes of the code graph by part of a name (a glob when it has `*`, `?` or `[`), by file glob and by the fewest distinct functions that call them, most called first, with kind, file, lines and callers; it needs at least one filter; `body=true` also returns the text of each definition found (at most 120 lines each). It reads only and writes nothing.
    `action=blocking_in_async` (`limit`) lists the calls that block the event loop inside a Python `async def` (`time.sleep`,
    the `requests` verbs, `urllib.request.urlopen`, `subprocess.run`, `call`, `check_call` and `check_output`,
    `open(...).read()` and `input()`) with file, line and the async function; a callable handed to `asyncio.to_thread` or
@@ -691,7 +691,7 @@ Redirects) and Maintenance (Setup audit, Startup).
    `junk-manifests`. The daemon applies the same test at start.
 
    `project_manage action=deps project_root="<project>"` lists the known OSV advisories of every dependency the manifests
-   of the project declare (`package.json`, `requirements*.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`), not only the ones an edit changed;
+   of the project declare (`package.json`, `requirements*.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`), not only the ones an edit changed; with `transitive=true` it reads the lockfiles (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`) and checks every package they pin, the transitive ones too, listing what it could not check;
    a `package.json` with a `package-lock.json` beside it is checked at the locked version when it satisfies the range. Only package
    names and versions leave the machine, in batches of 100 per ecosystem. The setup audit runs the same check for every
    registered project (a warning per manifest with advisories; the 6 h cache keeps it from asking OSV on every run).
@@ -794,6 +794,9 @@ fails to load is listed in the setup screen with its error and does not affect t
 
 ## Data and privacy
 
+- `redact=true` on `smart_search`, `smart_search_result`, `smart_scout`, `read_document`, `read_document_many`, `web_fetch`
+  and `web_fetch_many` replaces credentials in the answer (provider tokens, AWS keys, private keys) with `<redacted: kind>`
+  before it reaches the model; it is off by default.
 - Indexed code stays on your machine. Chunks are sent to your model gateway to compute embeddings, and small excerpts
   go to its chat models (scope, profile, routing, web_fetch answers). Use a local gateway (Ollama, LiteLLM) to keep
   everything local.
@@ -805,14 +808,14 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.94 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.95 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart
 Tool in `~/.claude/settings.json` and `~/.codex/hooks.json` (other hooks stay), the `smart-tool` MCP entry and the
 `playwright` entry Smart Tool registered (one you registered yourself stays) in Claude Code and Codex, the program
 folder (`%LOCALAPPDATA%\Programs\SmartTool`), the old copies beside it, and `~/.smart-tool` (settings, indexes, saved
-keys; `--keep-data` keeps it). Your projects are never touched. The Camoufox browser cache in
+keys; `--keep-data` keeps it). Your projects are never touched. The Camoucat browser cache in
 `%LOCALAPPDATA%\camoufox` is left in place: other tools use it too. The exit code is 0 when everything is gone (or was
 never there) and 1 when a step failed, with each failure named on stderr; running it again retries. Turning off "Start
 automatically" in the setup screen also removes the two per-user registry keys of the notification buttons

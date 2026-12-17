@@ -145,7 +145,7 @@ ADAPTERS = [
         "service_engine": "google",
         "timeout_s": GOOGLE_TIMEOUT_S,
         "fan_out": True,
-        "hint": "Google SERP via the resident Camoufox browser — best index, ~1-2 s once the "
+        "hint": "Google SERP via the resident Camoucat browser — best index, ~1-2 s once the "
                 "browser is open; one search at a time, paused for an hour after a captcha",
     },
     {
@@ -228,7 +228,7 @@ ADAPTERS = [
         "timeout_s": BROWSER_TIMEOUT_S,
         "fan_out": False,
         "fallback_group": "browser",
-        "hint": "same DuckDuckGo index, via the resident Camoufox browser — solves the "
+        "hint": "same DuckDuckGo index, via the resident Camoucat browser — solves the "
                 "anti-bot challenge the duckduckgo and open-websearch tiers can't",
     },
     {
@@ -237,7 +237,7 @@ ADAPTERS = [
         "timeout_s": STARTPAGE_TIMEOUT_S,
         "fan_out": False,
         "fallback_group": "browser",
-        "hint": "different index (Startpage, via the resident Camoufox browser) — the only fallback "
+        "hint": "different index (Startpage, via the resident Camoucat browser) — the only fallback "
                 "that survives DuckDuckGo itself being down, not just the access "
                 "technique; subject to burst rate-limiting",
     },

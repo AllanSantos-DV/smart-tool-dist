@@ -1,6 +1,6 @@
-"""Removes the Camoufox builds older than the active one after a verified update. camoufox 0.5.6 installs each build in
+"""Removes the Camoucat builds older than the active one after a verified update. camoucat installs each build in
 its own folder under `browsers/<repo>/` and never deletes the previous ones, so the cache grows by about 2.5 GB per
-build. Nothing is removed while the user pinned a build (`camoufox set` writes `pinned` in config.json), and only the
+build. Nothing is removed while the user pinned a build (`camoucat set` writes `pinned` in config.json), and only the
 active build's own repository is pruned: the active build and any newer one stay. Each folder is first renamed to a
 hidden name, which Windows refuses while any file inside is open, so a build in use is skipped whole instead of left
 half removed; a hidden folder left by an interrupted deletion is removed on the next run."""
@@ -25,18 +25,18 @@ def _delete(build, browsers_dir):
     try:
         os.rename(build.path, hidden)
     except PermissionError as exc:
-        print(f"Kept Camoufox build {name}: in use ({exc.strerror})", flush=True)
+        print(f"Kept Camoucat build {name}: in use ({exc.strerror})", flush=True)
         return None
     shutil.rmtree(hidden)
-    print(f"Removed old Camoufox build {name} ({size / 2**20:.0f} MB)", flush=True)
+    print(f"Removed old Camoucat build {name} ({size / 2**20:.0f} MB)", flush=True)
     return size
 
 
 def prune(installed, config, browsers_dir):
-    """Deletes the builds in installed (camoufox `InstalledVersion`s) of the active build's repository whose version is
+    """Deletes the builds in installed (camoucat `InstalledVersion`s) of the active build's repository whose version is
     older than the active one, unless config pins a build, and returns the bytes freed."""
     if config.get("pinned"):
-        print(f"Camoufox build pinned to {config['pinned']}: old builds kept", flush=True)
+        print(f"Camoucat build pinned to {config['pinned']}: old builds kept", flush=True)
         return 0
     freed = 0
     for leftover in browsers_dir.glob(f"{REMOVING_PREFIX}*"):
@@ -46,19 +46,19 @@ def prune(installed, config, browsers_dir):
         print(f"Removed an interrupted deletion: {leftover.name} ({size / 2**20:.0f} MB)", flush=True)
     active = next((build for build in installed if build.is_active), None)
     if active is None:
-        print("No active Camoufox build: old builds kept", flush=True)
+        print("No active Camoucat build: old builds kept", flush=True)
         return freed
     for build in installed:
         if build.repo_name == active.repo_name and build.version < active.version:
             freed += _delete(build, browsers_dir) or 0
-    print(f"Old Camoufox builds pruned: {freed / 2**30:.2f} GB freed; active build "
+    print(f"Old Camoucat builds pruned: {freed / 2**30:.2f} GB freed; active build "
           f"{active.repo_name}/{active.path.name} kept", flush=True)
     return freed
 
 
 def main():
-    """Prunes the user's real Camoufox cache, read through camoufox's own multiversion manager."""
-    from camoufox import multiversion
+    """Prunes the user's real Camoucat cache, read through camoucat's own multiversion manager."""
+    from camoucat import multiversion
     prune(multiversion.list_installed(), multiversion.load_config(), multiversion.BROWSERS_DIR)
 
 

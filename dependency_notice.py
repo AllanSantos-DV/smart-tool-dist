@@ -28,6 +28,8 @@ OSV_TIMEOUT_S = 2.5
 MAX_PACKAGES = 5
 BATCH_SIZE = 100
 AUDIT_MAX_MANIFESTS = 50
+LOCK_MAX_PACKAGES = 5000
+LOCKFILES = {"package-lock.json": "npm", "poetry.lock": "PyPI", "uv.lock": "PyPI", "Cargo.lock": "crates.io"}
 AUDIT_MAX_DEPTH = 4
 AUDIT_SKIP_DIRS = frozenset(("node_modules", "vendor", "dist", "build", "target", "__pycache__", "venv", "site-packages"))
 MAX_IDS_SHOWN = 5
@@ -403,10 +405,9 @@ def notice(before, after, ecosystem="npm"):
     return PREFIX + " ".join(parts) if parts else ""
 
 
-def manifests(root):
-    """Project-relative paths of the dependency manifests under root (package.json, requirements*.txt, pyproject.toml,
-    go.mod, Cargo.toml, pom.xml), at most
-    AUDIT_MAX_MANIFESTS and AUDIT_MAX_DEPTH folders deep, skipping hidden and dependency folders."""
+def _find_files(root, accepts):
+    """Project-relative paths of the files under root whose name `accepts`, at most AUDIT_MAX_MANIFESTS and
+    AUDIT_MAX_DEPTH folders deep, skipping hidden and dependency folders."""
     found = []
     base_depth = os.path.abspath(root).count(os.sep)
     for folder, dirs, files in os.walk(root):
@@ -414,8 +415,15 @@ def manifests(root):
         if folder.count(os.sep) - base_depth >= AUDIT_MAX_DEPTH:
             dirs[:] = []
         found += [os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
-                  for name in sorted(files) if ecosystem_of(name)]
+                  for name in sorted(files) if accepts(name)]
     return found[:AUDIT_MAX_MANIFESTS]
+
+
+def manifests(root):
+    """Project-relative paths of the dependency manifests under root (package.json, requirements*.txt, pyproject.toml,
+    go.mod, Cargo.toml, pom.xml), at most
+    AUDIT_MAX_MANIFESTS and AUDIT_MAX_DEPTH folders deep, skipping hidden and dependency folders."""
+    return _find_files(root, ecosystem_of)
 
 
 def _locked_versions(folder):
@@ -526,3 +534,128 @@ def audit(root):
                                         "advisories": advisories})
     total = sum(len(wanted) for wanted in queries.values())
     return {"checked": total, "manifests": report, "note": problem}
+
+
+NPM_REGISTRIES = ("https://registry.npmjs.org/", "https://registry.yarnpkg.com/")
+PYPI_REGISTRY = "https://pypi.org/"
+CRATES_REGISTRIES = ("registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/")
+
+
+def _public_npm(entry):
+    """Whether a lockfile entry comes from the public npm registry: a private registry, a file or a git source names
+    its own `resolved` address, and a bundled dependency names none."""
+    resolved = entry.get("resolved")
+    return resolved is None or (isinstance(resolved, str) and resolved.startswith(NPM_REGISTRIES))
+
+
+def _npm_locked(data):
+    """Every (name, version) a package-lock.json pins, nested installs included: lockfile v2 and v3 `packages`, v1
+    `dependencies` (which nest)."""
+    found = []
+    for key, entry in (data.get("packages") if isinstance(data.get("packages"), dict) else {}).items():
+        if "node_modules/" in key and isinstance(entry, dict) and isinstance(entry.get("version"), str) \
+                and not entry.get("link") and _public_npm(entry):
+            found.append((entry.get("name") or key.rsplit("node_modules/", 1)[-1], entry["version"]))
+
+    def walk(table):
+        for name, entry in table.items():
+            if isinstance(entry, dict) and isinstance(entry.get("version"), str):
+                if _public_npm(entry):
+                    found.append((name, entry["version"]))
+                walk(entry["dependencies"] if isinstance(entry.get("dependencies"), dict) else {})
+
+    if not found:
+        walk(data.get("dependencies") if isinstance(data.get("dependencies"), dict) else {})
+    return found
+
+
+def _registry_package(entry, cargo):
+    """Whether a `[[package]]` table of a lockfile is a package a public registry serves: a crate names crates.io in
+    `source` (the project's own crates name none, a git crate names its repository and a private registry its own
+    address), and a Python package is not one the lock takes from a local path, a git repository, a URL or a custom
+    index (poetry's `source.type`, uv's `source` keys). A package that is not a registry one is not asked about, so its name never leaves the machine."""
+    source = entry.get("source")
+    if cargo:
+        return isinstance(source, str) and source.startswith(CRATES_REGISTRIES)
+    kind = source.get("type") if isinstance(source, dict) else None
+    local = isinstance(source, dict) and any(key in source for key in ("virtual", "editable", "path", "directory", "git", "url"))
+    custom = isinstance(source, dict) and isinstance(source.get("registry"), str) \
+        and not source["registry"].startswith(PYPI_REGISTRY)
+    return not local and not custom and kind not in ("directory", "file", "git", "url", "legacy")
+
+
+def _toml_locked(data, cargo):
+    """Every (name, version) of the registry packages in the `[[package]]` tables of a poetry.lock, uv.lock or Cargo.lock."""
+    return [(entry["name"], entry["version"]) for entry in data.get("package") or []
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get("version"), str)
+            and _registry_package(entry, cargo)]
+
+
+def locked_packages(rel, text):
+    """The pinned packages of one lockfile.
+
+    Parameters: rel (str) the lockfile's path (its file name picks the format); text (str) its content.
+    Returns: list of (name, version) in file order, duplicates kept out.
+    Raises: ValueError when the file is not valid for its format.
+
+    Technical doc: docs/scope/technical/_root.md#dependency_notice.py::locked_packages
+    """
+    name = os.path.basename(rel)
+    try:
+        data = json.loads(text) if name == "package-lock.json" else tomllib.loads(text)
+    except (ValueError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"not a valid {name}: {exc}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"not a valid {name}: the top level is not a table")
+    pairs = _npm_locked(data) if name == "package-lock.json" else _toml_locked(data, name == "Cargo.lock")
+    return list(dict.fromkeys(pairs))
+
+
+def transitive_audit(root):
+    """Advisories of every package a lockfile pins (package-lock.json, poetry.lock, uv.lock, Cargo.lock), the transitive
+    ones the manifests never name.
+
+    Parameters: root (str) project folder.
+    Returns: dict {"checked": packages asked about, "lockfiles": [{"path", "ecosystem", "packages", "vulnerable":
+    [{"package", "version", "advisories"}], "unverified": [str]}], "note": str}. A lockfile that cannot be read or parsed,
+    a name OSV cannot take and the packages beyond LOCK_MAX_PACKAGES are listed in `unverified`, never skipped silently.
+    The 6-hour advisory cache is shared with `audit`.
+    Raises: DependencyCheckError when OSV or the cache cannot answer.
+
+    Technical doc: docs/scope/technical/_root.md#dependency_notice.py::transitive_audit
+    """
+    report, plans, queries = [], [], {}
+    for rel in _find_files(root, LOCKFILES.__contains__):
+        ecosystem = LOCKFILES[os.path.basename(rel)]
+        entry = {"path": rel, "ecosystem": ecosystem, "packages": 0, "vulnerable": [], "unverified": []}
+        report.append(entry)
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as stream:
+                pairs = locked_packages(rel, stream.read())
+        except (OSError, UnicodeDecodeError) as exc:
+            entry["unverified"].append(f"lockfile not read: {type(exc).__name__}")
+            continue
+        except ValueError as exc:
+            entry["unverified"].append(str(exc))
+            continue
+        entry["packages"] = len(pairs)
+        if len(pairs) > LOCK_MAX_PACKAGES:
+            entry["unverified"].append(f"{len(pairs) - LOCK_MAX_PACKAGES} package(s) beyond the first {LOCK_MAX_PACKAGES} not asked about")
+        for name, version in pairs[:LOCK_MAX_PACKAGES]:
+            if freshness.NAME_RES[ecosystem].fullmatch(name):
+                plans.append((entry, ecosystem, name, version))
+                queries.setdefault(ecosystem, {})[(name, version)] = None
+            else:
+                entry["unverified"].append(f"{name}@{version}: name not verified")
+    answers, problem = {}, ""
+    for ecosystem, wanted in queries.items():
+        keys = list(wanted)
+        ids, problem = _advisories(ecosystem, keys)
+        answers[ecosystem] = dict(zip(keys, ids))
+    for entry, ecosystem, name, version in plans:
+        advisories = answers[ecosystem][(name, version)]
+        if advisories is None:
+            entry["unverified"].append(f"{name}@{version}: advisory check incomplete")
+        elif advisories:
+            entry["vulnerable"].append({"package": name, "version": version, "advisories": advisories})
+    return {"checked": sum(len(wanted) for wanted in queries.values()), "lockfiles": report, "note": problem}

@@ -57,6 +57,8 @@ DEFAULT_CONFIG = {
     "document_converter_python": "",
     "docs_extras": {key: True for key in DOCS_EXTRAS},
     "auto_update": True,
+    "browser_idle_minutes": 15,
+    "browser_persistent_login": False,
     "language": "",
     "pattern_proposals": "on",
     "contact": "",
@@ -263,6 +265,29 @@ def auto_update(cfg=None):
     value = (cfg if cfg is not None else load_config()).get("auto_update", DEFAULT_CONFIG["auto_update"])
     if not isinstance(value, bool):
         raise ValueError(f"Invalid auto_update ({value!r}) in {CONFIG_PATH}: use true or false.")
+    return value
+
+
+def browser_idle_minutes(cfg=None):
+    """Minutes without a request after which the shared browser server is stopped (0 = never), read each time the
+    server starts. A value that is not a finite number of at least 0 fails loudly."""
+    value = (cfg if cfg is not None else load_config()).get("browser_idle_minutes", DEFAULT_CONFIG["browser_idle_minutes"])
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < float("inf"):
+        raise ValueError(f"Invalid browser_idle_minutes ({value!r}) in {CONFIG_PATH}: use a number of minutes, or 0 to "
+                         "never stop the browser server.")
+    return value
+
+
+def browser_persistent_login(cfg=None):
+    """Whether the shared browser server keeps its profile on disk, so a login made in one session is still there for
+    the next sessions and after the server restarts (default false: an in-memory profile that nothing outlives), read
+    each time the server starts. A value that is not true or false fails loudly.
+
+    Technical doc: docs/scope/technical/_root.md#config.py::browser_persistent_login
+    """
+    value = (cfg if cfg is not None else load_config()).get("browser_persistent_login", DEFAULT_CONFIG["browser_persistent_login"])
+    if not isinstance(value, bool):
+        raise ValueError(f"Invalid browser_persistent_login ({value!r}) in {CONFIG_PATH}: use true or false.")
     return value
 
 

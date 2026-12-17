@@ -1,4 +1,4 @@
-"""What happened to the Camoufox browser download: a log of its lifecycle and the last state, both in the data folder.
+"""What happened to the Camoucat browser download: a log of its lifecycle and the last state, both in the data folder.
 The download runs in a separate process (the installer's browser step), so the log and the state file are how the
 daemon, the setup audit and the user learn what it did. Pure stdlib so the browser environment can import it."""
 import json

@@ -4,8 +4,9 @@ Codex starts every registered stdio server once per conversation thread, so each
 process even when it never opened a browser. Codex registers `playwright` by URL instead (browser_control) and this
 bridge answers it at `/playwright/mcp` as an MCP Streamable HTTP server (JSON replies): `initialize`, `ping` and
 `tools/list` come from the handshake cache browser_control wrote, and the first tool call starts ONE shared Playwright
-MCP server (its own HTTP mode, `--isolated`: every MCP session gets a browser context of its own) that all client
-sessions use through a child session each. The child is killed with its process tree after IDLE_S without a request,
+MCP server (its own HTTP mode, `--isolated`: every MCP session gets a browser context of its own; with
+`browser_persistent_login` it runs on one profile folder instead and the sessions share its cookies) that all client
+sessions use through a child session each. The child is killed with its process tree after `browser_idle_minutes` (config.py) without a request,
 and when the daemon exits (on Windows a kill-on-close job ends it even when the daemon is killed hard); the next tool
 call starts it again.
 
@@ -21,12 +22,12 @@ import time
 import uuid
 
 import browser_control
+import config
 import lazy_mcp_proxy
 import paths
 import process_limits
 
 PATH = browser_control.BRIDGE_PATH
-IDLE_S = 3600
 START_TIMEOUT_S = lazy_mcp_proxy.INIT_TIMEOUT_S
 REQUEST_TIMEOUT_S = 300
 LOG_PATH = os.path.join(paths.DATA_DIR, "playwright-bridge.log")
@@ -123,9 +124,10 @@ class _Child:
             connection.close()
 
     def open_session(self, params):
-        """A child session initialized with the client's own initialize params."""
+        """A child session initialized with the client's initialize params minus its capabilities: the child asks a
+        client that offers roots for them over a stream the bridge does not carry, and waits a minute for the answer."""
         session, reply = self.request("POST", None, {"jsonrpc": "2.0", "id": _INIT_ID, "method": "initialize",
-                                                     "params": params})
+                                                     "params": {**params, "capabilities": {}}})
         if "error" in reply:
             raise RuntimeError(f"the browser server refused initialize: {reply['error']}")
         if not session:
@@ -139,10 +141,12 @@ class Bridge:
     return what it must answer. Client sessions live here; the shared child and the child sessions are started when a
     tool call needs them."""
 
-    def __init__(self, idle_s=IDLE_S, clock=time.monotonic, watch=True):
-        """idle_s: seconds without a request after which the child stops; clock: monotonic seconds (replaceable in
-        tests); watch: whether a thread stops the idle child (False leaves it to `stop_if_idle` calls)."""
-        self._idle_s, self._clock, self._watch = idle_s, clock, watch
+    def __init__(self, idle_s=None, clock=time.monotonic, watch=True):
+        """idle_s: seconds without a request after which the child stops, 0 for never; None reads
+        `browser_idle_minutes` each time a child starts. clock: monotonic seconds (replaceable in tests); watch: whether
+        a thread stops the idle child (False leaves it to `stop_if_idle` calls)."""
+        self._configured_idle = idle_s is None
+        self._idle_s, self._clock, self._watch = idle_s or 0, clock, watch
         self._lock = threading.Lock()
         self._sessions = {}
         self._last_used = clock()
@@ -195,7 +199,7 @@ class Bridge:
     def stop_if_idle(self):
         """Stops the child when no request reached it for the idle time and none is running; True when it stopped."""
         with self._lock:
-            if self.child is None or self.active or self._clock() - self._last_used < self._idle_s:
+            if self.child is None or not self._idle_s or self.active or self._clock() - self._last_used < self._idle_s:
                 return False
             self._drop_child()
             return True
@@ -262,7 +266,9 @@ class Bridge:
     def _start_child(self):
         """Starts the shared Playwright MCP server on a free loopback port and waits until it accepts connections;
         RuntimeError (child killed) when it exits or stays closed for START_TIMEOUT_S."""
-        command = browser_control.server_command()
+        if self._configured_idle:
+            self._idle_s = config.browser_idle_minutes() * 60
+        command = browser_control.server_command(persistent=config.browser_persistent_login())
         port = _free_port()
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         os.makedirs(browser_control.OUTPUT_DIR, exist_ok=True)
@@ -278,7 +284,7 @@ class Bridge:
         except BaseException:
             child.kill()
             raise
-        if self._watch:
+        if self._watch and self._idle_s:
             threading.Thread(target=self._watch_idle, args=(child,), daemon=True).start()
         return child
 

@@ -7,6 +7,7 @@ import re
 import doc_check
 
 _PLACEHOLDER = re.compile(r"example|placeholder|your[_-]|dummy|fake|redacted|x{6,}|\*{4,}|<[^>]*>", re.I)
+_KEY_BLOCK = re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S)
 _PATTERNS = (
     ("private key", re.compile(r"^\s*-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")),
     ("AWS access key id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -38,16 +39,20 @@ def review(before, after):
     return findings
 
 
+def _redact_line(line):
+    for kind, pattern in _PATTERNS[1:]:
+        line = pattern.sub(f"<redacted: {kind}>", line)
+    return line
+
+
 def redact(text):
-    """`text` with every credential of the shapes `review` knows replaced by `<redacted: kind>`, line by line.
+    """`text` with every credential of the shapes `review` knows replaced by `<redacted: kind>`, line by line; a private
+    key is replaced as a whole, from its header wherever it stands in a line to its end line (or to the end of the text
+    when that is cut off).
 
     Unlike `review` it does not skip lines that say they are an example: a copy that hides one secret too many costs
     nothing, one that lets a secret through does. Parameters: text (str). Returns: the redacted str.
 
     Technical doc: docs/scope/technical/_root.md#credential_check.py::redact"""
-    lines = []
-    for line in text.split("\n"):
-        for kind, pattern in _PATTERNS:
-            line = pattern.sub(f"<redacted: {kind}>", line)
-        lines.append(line)
-    return "\n".join(lines)
+    text = _KEY_BLOCK.sub("<redacted: private key>", text)
+    return "\n".join(_redact_line(line) for line in text.split("\n"))
