@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.96 - beta
+
+- Recommended models come from the Foundry route only. `ensure_recommended_models` fills the router, scope, scout, research and docs roles with the `foundry.gpt-6-luna` chat model (the Foundry route answers Claude models only on the Anthropic messages API, which the client does not speak; not yet measured on these roles) and no longer falls back to the Vertex, Azure, OpenAI or Bedrock route when the catalog has no Foundry model: the role stays empty and the setup screen says so. Embedding and rerank keep their choice, because the Foundry catalog has no embedding or rerank model. The defaults notice moves to version 3, so a user on other models is offered the Foundry one and can decline or revert. The `web_fetch` answer call sends `max_completion_tokens`, which GPT 6 models require, instead of `max_tokens`.
+
 ## 0.9.95 - beta
 
 - Browser package renamed upstream. Camoufox is now Camoucat after a cease and desist from Mozilla, and the `camoufox` package became a stub, so the browser download of this version's installer stopped working with the build the project ships now (it carries `camoucat.exe`). The resident browser, the download step and the cache pruning now use `camoucat==0.5.12` and `camoucore==0.8.3`; the cache folder, the download rules (ranged resume, time limit, retries, a copy on disk used first, notices and the degraded or critical state) are unchanged. The launcher's anti-bot telemetry is on by default upstream; the resident browser launches with it off.

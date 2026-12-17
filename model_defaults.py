@@ -6,33 +6,37 @@ import config
 import model_catalog
 
 
-# Matched as the last path/dot segment of the catalog id, so a short name also finds its LiteLLM alias
-# ("vertex_ai.anthropic.<name>") and its OpenRouter id ("anthropic/<name>"). Chosen by measurement, 3 rounds per model,
-# correctness first and price second (docs/research/2026-10-24-modelos-do-scout-e-dos-outros-papeis.md): the router
-# answers pages and the scout reads code excerpts, where Claude Haiku answered every request and led the no-index path;
-# scope and research pick the GPT nano, as accurate there at about half the price and without the long reasoning of the
-# mini. The documentation prose takes Haiku as well: as many paragraphs judged correct as Sonnet within the noise, at a
-# tenth of its price, while the nano invented details (docs/research/2026-11-05-modelo-e-instrucao-da-prosa.md).
+# Matched as the last path/dot segment of the catalog id. The Foundry route answers Claude models only on the Anthropic
+# messages API, which this client does not speak, so every chat role takes the GPT 6 Luna chat model; it has not been
+# measured on these roles.
 _CHOICES = {
-    "router_model": ("chat", "claude-haiku-5-5"),
-    "scope_model": ("chat", "gpt-5.4-nano"),
-    "scout_model": ("chat", "claude-haiku-5-5"),
-    "research_model": ("chat", "gpt-5.4-nano"),
-    "docs_model": ("chat", "claude-haiku-5-5"),
+    "router_model": ("chat", "gpt-6-luna"),
+    "scope_model": ("chat", "gpt-6-luna"),
+    "scout_model": ("chat", "gpt-6-luna"),
+    "research_model": ("chat", "gpt-6-luna"),
+    "docs_model": ("chat", "gpt-6-luna"),
     "embedding_model": ("embedding", "text-embedding-3-small"),
     "rerank_model": ("rerank", "rerank-3-5"),
 }
 RECOMMENDED_MODELS = {role: _CHOICES[role] for role in config.MODEL_ROLES}
+CHAT_PROVIDER = "foundry"
+
+
+def _route(model_id):
+    return re.split(r"[/.:]", model_id)[0].lower()
 
 
 def _route_rank(model_id):
-    """Vertex first, Bedrock only when nothing else serves the model."""
-    route = re.split(r"[/.:]", model_id)[0].lower()
-    return 0 if route.startswith("vertex") else 2 if route.startswith("bedrock") else 1
+    """Foundry first, Bedrock last; used only for the roles that have no Foundry model."""
+    route = _route(model_id)
+    return 0 if route == CHAT_PROVIDER else 2 if route.startswith("bedrock") else 1
 
 
-def _matching(catalog, name):
-    return next((model_id for model_id in sorted(catalog, key=lambda found: (_route_rank(found), found))
+def _matching(catalog, name, mode="chat"):
+    """The catalog id that serves `name`. Chat roles accept the Foundry route only: no other provider is a fallback."""
+    candidates = (found for found in sorted(catalog, key=lambda found: (_route_rank(found), found))
+                  if mode != "chat" or _route(found) == CHAT_PROVIDER)
+    return next((model_id for model_id in candidates
                  if re.split(r"[/.:]", model_id)[-1] == name
                  or model_id.endswith(("/" + name, "." + name)) or model_id == name), None)
 
@@ -65,7 +69,7 @@ def ensure_recommended_models(key_ready):
 
     choices = {field: found for field in missing
                for mode, name in [RECOMMENDED_MODELS[field]]
-               for found in [_matching(available[mode], name)] if found}
+               for found in [_matching(available[mode], name, mode)] if found}
     if choices:
         def fill_empty(current):
             for field, model_id in choices.items():

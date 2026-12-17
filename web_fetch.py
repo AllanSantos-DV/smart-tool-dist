@@ -445,7 +445,7 @@ def select(text, prompt, embed, budget=SELECT_BUDGET_CHARS):
 def answer(model, prompt, page, deadline):
     response = model_client.fetch("/v1/chat/completions", model_client.get_token(), method="POST",
                                   timeout=min(90, _left(deadline)), body={
-        "model": model, "temperature": 0, "max_tokens": ANSWER_MAX_TOKENS,
+        "model": model, "temperature": 0, "max_completion_tokens": ANSWER_MAX_TOKENS,
         "messages": [{"role": "system", "content": ANSWER_SYSTEM},
                      {"role": "user", "content": json.dumps({"request": prompt, "page": page["text"]},
                                                             ensure_ascii=False)}]})

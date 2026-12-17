@@ -14,7 +14,7 @@ import config
 import model_catalog
 import model_defaults
 
-DEFAULTS_VERSION = 2
+DEFAULTS_VERSION = 3
 ROLES = ("router_model", "scope_model", "scout_model", "research_model", "docs_model")
 REMIND_EVERY_S = 24 * 3600
 
