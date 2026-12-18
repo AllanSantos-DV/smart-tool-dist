@@ -268,8 +268,12 @@ class _CLike(_Scanner):
         return not (text.startswith(",", end) or TYPE_CONSTRAINT.match(text, end) or text.startswith(">(", end))
 
     def type_arguments_end(self, at):
-        """The index after the balanced `<...>` of type arguments that starts at `at`, or `at` when the text there is not
-        one."""
+        """The character index after the balanced `<...>` of type arguments that starts at `at`, or `at` when the text there
+        is not one.
+
+        Only words and the punctuation of `TYPE_CHARACTERS` may appear inside, so a function type, an object type, a
+        default, a string literal type or a comment makes it return `at`; `routes._type_arguments_end` reads the same
+        shapes over tokens and accepts them."""
         text, depth = self.text, 0
         for j in range(at, len(text)):
             char = text[j]

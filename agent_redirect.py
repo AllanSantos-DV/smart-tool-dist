@@ -3,6 +3,8 @@ targeted question carries the Smart Tool call that answers it, and every other l
 reviews, web research, custom or ambiguous types) gets nothing. The launch itself is never denied."""
 import re
 
+import mcp_names
+
 LAUNCH_TOOLS = frozenset({"Agent", "Task"})
 SEARCH_ONLY_TYPES = frozenset({"Explore"})
 MAX_PROMPT_CHARS = 1500
@@ -13,9 +15,9 @@ BROAD_SCOPE = re.compile(
 WEB_SCOPE = re.compile(r"https?://|\b(web|internet|online|documenta[cç][aã]o oficial|official docs)\b", re.I)
 
 LAUNCH_TIP = (
-    "for a search like this, call "
-    "mcp__smart-tool__smart_scout(project_root, question) yourself (project_root is your working directory). It reads "
-    "the files inside Smart Tool and returns only the lines that answer, at a fraction of the cost of a subagent.")
+    "for a search like this, call " + mcp_names.display("smart_scout", "(project_root, question)") + " yourself "
+    "(project_root is your working directory). It reads the files inside Smart Tool and returns only the lines that "
+    "answer, at a fraction of the cost of a subagent.")
 
 
 def reason(payload):

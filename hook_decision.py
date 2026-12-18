@@ -37,6 +37,7 @@ import index_scope
 import layer_check
 import leftover_check
 import link_check
+import mcp_names
 import endpoint_sync
 import project_admission
 import project_store
@@ -138,7 +139,7 @@ def agent_has_smart_tool(agent_type, cwd):
                 continue
             if (name or entry.split(".")[0]) != agent_type:
                 continue
-            return tools is None or any(tool == "*" or tool.startswith(f"mcp__{SMART_TOOL_SERVER}") for tool in tools)
+            return tools is None or any(mcp_names.lists_smart_tool(tool) for tool in tools)
     return True
 
 
@@ -166,14 +167,14 @@ def _indexable(target, cwd, session_id):
 
 
 def _tool_name(client, tool):
-    return f"mcp__{SMART_TOOL_SERVER}__{tool}" if client == "claude" else f"the {tool} tool of the {SMART_TOOL_SERVER} MCP server"
+    return mcp_names.display(tool) if client == "claude" else f"the {tool} tool of the {SMART_TOOL_SERVER} MCP server"
 
 
 def _load_hint(client, tool):
     """Claude Code defers MCP tools behind tool search: a blocked agent may not have the schema loaded yet."""
     if client != "claude":
         return ""
-    return f' If it is not in your tool list yet, load it first with ToolSearch, query "select:mcp__{SMART_TOOL_SERVER}__{tool}".'
+    return f' If it is not in your tool list yet, load it first with ToolSearch, query {mcp_names.select_query(tool)}.'
 
 
 def redirect_message(client, tool_name, target, reason, cwd):
@@ -816,6 +817,7 @@ def decide(payload, client, web_route, jobs):
 
     Technical doc: docs/scope/technical/_root.md#hook_decision.py::decide
     """
+    payload = mcp_names.canonical_payload(payload)
     cfg = config.load_config()
     note_shell_start(payload)
     if isinstance(payload, dict):
@@ -967,6 +969,7 @@ def after(payload, client, jobs):
     """PostToolUse output: the call's own response with the Smart Tool answer started for its tool_use_id in the field
     the model reads (`updatedToolOutput`); for a shell call with no such answer, the notes of `_shell_review` on the files
     it wrote; else `{}` (the native output stays)."""
+    payload = mcp_names.canonical_payload(payload)
     if not isinstance(payload, dict) or not payload.get("tool_use_id"):
         return {}
     key, tool_name = payload["tool_use_id"], payload.get("tool_name")

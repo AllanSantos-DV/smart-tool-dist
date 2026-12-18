@@ -214,9 +214,11 @@ def main():
     fetch_state.log("check", copy=str(_installed_or_none() or "none"))
     try:
         camoucat_cli.cli.main(["fetch"], standalone_mode=False)
-    except SystemExit:
+    except SystemExit as library_exit:
         if not failures:
-            raise
+            if library_exit.code in (None, 0):
+                raise
+            failures.append(RuntimeError(f"camoucat fetch ended with exit {library_exit.code}"))
     if failures:
         return _report_failure(failures[-1])
     try:

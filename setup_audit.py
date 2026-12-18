@@ -32,6 +32,7 @@ import atomic_io
 import dependency_notice
 import client_hooks
 import endpoint_sync
+import mcp_names
 import paths
 
 REPORT_DIR = os.path.join(paths.DATA_DIR, "setup-audit")
@@ -534,7 +535,7 @@ def check_agents(claude):
     if not any(entry["name"] == SMART_TOOL_SERVER for entry in claude["mcp"]):
         return []
     blind = [a for a in claude.get("agents", []) if a["tools"] is not None
-             and not any(tool == "*" or tool.startswith(f"mcp__{SMART_TOOL_SERVER}") for tool in a["tools"])]
+             and not any(mcp_names.lists_smart_tool(tool) for tool in a["tools"])]
     if not blind:
         return []
     names = ", ".join(sorted(a["name"] for a in blind)[:8]) + (" ..." if len(blind) > 8 else "")

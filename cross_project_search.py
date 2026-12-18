@@ -1,7 +1,7 @@
-"""smart_search `projects`: one call over several registered projects, one section per project.
+"""smart_search and smart_scout `projects`: one call over several registered projects, one section per project.
 
-Each project is searched by the ordinary smart_search path with the arguments the call shares, so its section is the
-answer the same search sent alone would give, ranked inside that project's own index. Sections are concatenated, never
+Each project is searched by the ordinary single-project path with the arguments the call shares, so its section is the
+answer the same call sent alone would give, ranked inside that project's own index. Sections are concatenated, never
 merged: scores of indexes built with different embedding models cannot be compared, so a project whose index was built
 with a model other than the current embedder is not searched and its section says so.
 """
@@ -102,16 +102,16 @@ def expand(arguments, cfg=None):
     return plan
 
 
-def render(results):
+def render(results, tool="smart_search"):
     """The text the agent reads: a count line, then one numbered section per project with its answer, `SKIPPED: reason`
     or `ERROR: reason`.
 
     Parameters: results ([{"label", "status", "text" | "reason" | "error"}], one per project in order; status is ok,
-    skipped or failed).
+    skipped or failed); tool (the tool named in the count line).
 
     Technical doc: docs/scope/technical/_root.md#cross_project_search.py::render"""
     count = {status: sum(result["status"] == status for result in results) for status in ("ok", "skipped", "failed")}
-    blocks = [f"smart_search: {len(results)} projects, {count['ok']} answered, {count['skipped']} skipped, "
+    blocks = [f"{tool}: {len(results)} projects, {count['ok']} answered, {count['skipped']} skipped, "
               f"{count['failed']} failed."]
     for number, result in enumerate(results, 1):
         body = {"ok": lambda: result["text"], "skipped": lambda: f"SKIPPED: {result['reason']}",

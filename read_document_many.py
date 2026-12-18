@@ -14,13 +14,13 @@ import web_fetch_many
 
 MAX_DOCUMENTS = 8
 MAX_PATH_CHARS = 2000
-SHARED_FIELDS = ("range", "max_chars", "info_only")
+SHARED_FIELDS = ("range", "max_chars", "info_only", "query")
 
 
 def check(paths, shared):
     """Raises ValueError unless `paths` is a list of 1 to MAX_DOCUMENTS non-empty strings and the shared arguments are
-    well formed (`range` text, `max_chars` in bounds, `info_only` true or false), so nothing is read for a malformed
-    call and the same mistake is not reported once per document."""
+    well formed (`range` text, `max_chars` in bounds, `info_only` true or false, `query` non-blank text or empty),
+    so nothing is read for a malformed call and the same mistake is not reported once per document."""
     if not isinstance(paths, list) or not paths:
         raise ValueError(f"read_document_many requires 'paths' (a list of 1 to {MAX_DOCUMENTS} paths or URLs)")
     if len(paths) > MAX_DOCUMENTS:
@@ -35,6 +35,9 @@ def check(paths, shared):
         document_read.check_max_chars(shared["max_chars"])
     if "info_only" in shared and not isinstance(shared["info_only"], bool):
         raise ValueError("read_document_many requires 'info_only' to be true or false")
+    query = shared.get("query", "")
+    if not isinstance(query, str) or (query and not query.strip()):
+        raise ValueError("read_document_many requires 'query' to be non-blank text: what to look for in every document")
 
 
 def _key(path):

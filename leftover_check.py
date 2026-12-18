@@ -1,7 +1,8 @@
-"""Leftovers an edit writes, for the edit hook: git conflict markers, focused tests, skipped or disabled tests and debugger
-lines. Only the lines an edit adds or changes are read. The test and debugger shapes are tied to the files of their language
-(a `breakpoint()` in a JavaScript file is not a leftover), a line that is a comment is skipped, and a `=======` line counts
-only inside a conflict block that is still open, because it is also the underline of a Markdown or reStructuredText heading.
+"""Leftovers an edit writes, for the edit hook: git conflict markers, focused tests, skipped or disabled tests (JavaScript,
+TypeScript, Python, Java, Kotlin, Go and C#) and debugger lines. Only the lines an edit adds or changes are read. The test and
+debugger shapes are tied to the files of their language (a `breakpoint()` in a JavaScript file is not a leftover), a line that
+is a comment is skipped, and a `=======` line counts only inside a conflict block that is still open, because it is also the
+underline of a Markdown or reStructuredText heading.
 The source text of a line is never repeated in a note.
 """
 import re
@@ -12,6 +13,7 @@ _PYTHON = (".py",)
 _SCRIPT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 _JAVA = (".java", ".kt")
 _GO = (".go",)
+_CSHARP = (".cs",)
 _COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*)")
 _CONFLICT_OPEN = re.compile(r"^<{7}(?:\s|$)")
 _CONFLICT_CLOSE = re.compile(r"^>{7}(?:\s|$)")
@@ -22,7 +24,9 @@ _RULES = (
     ("skipped test", _PYTHON, re.compile(r"^\s*@pytest\.mark\.(?:skip|xfail)\b")),
     ("skipped test", _JAVA, re.compile(r"^\s*@Disabled\b")),
     ("skipped test", _GO, re.compile(r"\bt\.Skip\(")),
+    ("skipped test", _CSHARP, re.compile(r"^\s*\[(?:[^\]]*,\s*)?(?:(?:Fact|Theory)\s*\([^\]]*\bSkip\s*=|Ignore\s*[(\],])")),
     ("debugger line", _SCRIPT, re.compile(r"^\s*debugger\s*;?\s*$")),
+    ("debugger line", _CSHARP, re.compile(r"(?<![\w.])(?:(?:System\.)?Diagnostics\.)?Debugger\.Break\s*\(\s*\)")),
     ("debugger line", _PYTHON, re.compile(r"^\s*(?:breakpoint\(\)|import\s+pdb\b|pdb\.set_trace\(\))")),
 )
 

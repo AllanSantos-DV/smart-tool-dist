@@ -2,14 +2,20 @@
 
 The hook payload carries the permission mode but not the session's allow rules, so the rules are read from the same
 settings files Claude Code merges: user, project and project-local. Where the answer cannot be shown to be yes, it is no:
-a hook that sends an agent to a tool it may not call leaves the work waiting on a prompt nobody answers."""
+a hook that sends an agent to a tool it may not call leaves the work waiting on a prompt nobody answers.
+
+The tool has two names, the direct one and the gateway one, and the payload does not say which of them the session has.
+An allow rule of either form allows it and a deny rule of either form stops it. Accepted risk: in a session with both
+servers registered and only a gateway rule, the hint can be given although the direct tool would prompt."""
 import json
 import os
 
 import endpoint_sync
 
 TOOL = "mcp__smart-tool__smart_scout"
-SERVER_RULES = frozenset({TOOL, "mcp__smart-tool__*", "mcp__smart-tool"})
+GATEWAY_TOOL = "mcp__mcp-gateway__smart-tool__smart_scout"
+SERVER_RULES = frozenset({TOOL, "mcp__smart-tool__*", "mcp__smart-tool", GATEWAY_TOOL, "mcp__mcp-gateway__smart-tool__*",
+                          "mcp__mcp-gateway__*", "mcp__mcp-gateway"})
 OPEN_MODES = frozenset({"bypassPermissions"})
 SETTINGS_FILES = ("settings.json", "settings.local.json")
 
@@ -33,7 +39,7 @@ def _settings(cwd):
 
 def callable_in(payload):
     """True when the session runs in a mode that allows every tool or an allow rule names `smart_scout` (the tool, its
-    server or the server wildcard) and no deny rule does."""
+    server or the server wildcard, in either form) and no deny rule does."""
     if not isinstance(payload, dict):
         return False
     permissions = _settings(payload.get("cwd"))

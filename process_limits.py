@@ -4,15 +4,17 @@ import subprocess
 
 _IS_WINDOWS = os.name == "nt"
 JOB_OBJECT_LIMIT_JOB_MEMORY = 0x200
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x800
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 STDERR_TAIL_BYTES = 2000
 
 
-def kill_on_close_job(job_memory_bytes=None):
+def kill_on_close_job(job_memory_bytes=None, breakaway_ok=False):
     """A Windows job object that kills every process in it when its handle closes, and, with `job_memory_bytes`, caps
-    the memory the whole tree may commit.
+    the memory the whole tree may commit; with `breakaway_ok`, a process created with CREATE_BREAKAWAY_FROM_JOB leaves
+    the job and outlives it.
 
-    Parameters: job_memory_bytes (cap for all processes of the job together, None for no cap). Returns: `(kernel32,
+    Parameters: job_memory_bytes (cap for all processes of the job together, None for no cap), breakaway_ok. Returns: `(kernel32,
     job)`, the library and the job handle. Raises: OSError when the system refuses the job."""
     import ctypes
     from ctypes import wintypes
@@ -38,7 +40,7 @@ def kill_on_close_job(job_memory_bytes=None):
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
     limits = ExtendedLimits()
-    limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | (JOB_OBJECT_LIMIT_BREAKAWAY_OK if breakaway_ok else 0)
     if job_memory_bytes:
         limits.basic.flags |= JOB_OBJECT_LIMIT_JOB_MEMORY
         limits.job_memory = job_memory_bytes

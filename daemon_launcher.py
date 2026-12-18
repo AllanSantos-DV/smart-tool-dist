@@ -156,7 +156,7 @@ def start_daemon_if_down():
     Grep/Glob/Read/Bash): esperar o processo subir pode custar segundos — spawn de
     processo em máquina com EDR varia muito — e quem chama tem um desfecho válido sem o
     daemon. A garantia de daemon único não depende do lock ser mantido aqui: um segundo
-    processo falha no bind exclusivo da porta e morre sozinho."""
+    processo falha no lock de instância do daemon (`single_instance`) e no bind exclusivo da porta e morre sozinho."""
     if daemon_url_if_up():
         return True
     if updating():

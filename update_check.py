@@ -16,6 +16,7 @@ import urllib.request
 import atomic_io
 import config
 import paths
+import process_job
 import version
 
 PACKAGE = "@allansantos-dev/smart-tool"
@@ -187,7 +188,8 @@ def run_update(latest, automatic):
         _save(state)
     folder = os.path.dirname(os.path.abspath(__file__))
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+             | process_job.breakaway_flag())
     subprocess.Popen([pythonw if os.path.isfile(pythonw) else sys.executable, os.path.join(folder, "update_splash.py"),
                       latest], creationflags=flags, close_fds=True, cwd=folder, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

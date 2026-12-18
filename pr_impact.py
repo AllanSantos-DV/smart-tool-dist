@@ -7,13 +7,15 @@ through the changed files and the changed files that are hotspots (code_health),
 the diff removed or renamed and the callers of those whose signature changed (removed_callers), the decision notes that name a touched function (dossier) and the notes the
 edit hook would have added to the whole diff (hook_decision), the unsafe calls the diff adds, the touched functions whose complexity grew and
 the call chain that reaches each touched function from an entry point (diff_sections), which only a caller that asks for
-it gets because it builds the whole documentation model.
+it gets because it builds the whole documentation model, and the tests the diff adds that assert nothing, the tests it deletes and
+the environment variables it starts reading that no doc names (tests_section, env_section).
 Nothing is published: the agent pastes the report where it belongs.
 """
 import os
 import time
 
 import affected_tests
+import assertless
 import code_health
 import code_impact
 import complexity
@@ -25,9 +27,11 @@ import doc_refs_section
 import doc_scope
 import dossier
 import duplicates_section
+import env_section
 import hook_decision
 import new_links_section
 import removed_callers
+import tests_section
 
 MAX_FUNCTIONS = 15
 MAX_CALLERS = 8
@@ -44,19 +48,24 @@ class _Budget:
     """The time the optional steps of one report may use together.
 
     Parameters: seconds (int or float) the budget, counted from the creation. `cut` holds the name of each step that was
-    skipped because the deadline had passed, once each, in the order they were skipped; `problem` is the sentence a skipped
-    step answers in the place of its result.
+    skipped because the deadline had passed, once each, in the order they were skipped; `unread` the changed files `_versions`
+    left unread for the same reason; `problem` is the sentence a skipped step answers in the place of its result.
     """
 
     def __init__(self, seconds):
         self.seconds = seconds
         self.deadline = time.monotonic() + seconds
         self.cut = []
+        self.unread = []
         self.problem = f"the time limit of {seconds:g} s was used up before this check"
+
+    def expired(self):
+        """Whether the deadline has passed."""
+        return time.monotonic() >= self.deadline
 
     def ran(self, name, step, otherwise):
         """The result of `step()`, or `otherwise` (and `name` recorded in `cut`) when the deadline has passed."""
-        if time.monotonic() < self.deadline:
+        if not self.expired():
             return step()
         if name not in self.cut:
             self.cut.append(name)
@@ -72,16 +81,26 @@ def _callers(root, label, view_id):
     return found["callers"], found["counts"]["callers"], found["counts"]["tests"]
 
 
-def _versions(root, base, changes):
+def _versions(root, base, changes, budget=None):
     """The text of each changed file at the base and now.
 
-    Parameters: root (str) project folder; base (str) git revision; changes (dict) the `affected_tests.affected` answer.
+    Parameters: root (str) project folder; base (str) git revision; changes (dict) the `affected_tests.affected` answer;
+    budget (`_Budget` or None) with one, every changed file is read, the test files first, until the budget's deadline passes
+    and the files not yet read are appended to `budget.unread`; without one only the first `MAX_CHECKED_FILES` files are read.
     Returns: list of (project-relative path, absolute path, text at the base or None when the file is new, text now or None
-    when the file is gone); files that cannot be read as text are left out.
+    when the file is gone), sorted by path; files that cannot be read as text are left out.
     """
     paths = sorted({*changes["changed"]["code"], *changes["changed"]["tests"], *changes["changed"]["other"]})
+    if budget is None:
+        paths = paths[:MAX_CHECKED_FILES]
+    else:
+        tests = set(changes["changed"]["tests"])
+        paths = [*(rel for rel in paths if rel in tests), *(rel for rel in paths if rel not in tests)]
     found = []
-    for rel in paths[:MAX_CHECKED_FILES]:
+    for position, rel in enumerate(paths):
+        if budget is not None and budget.expired():
+            budget.unread.extend(sorted(paths[position:]))
+            break
         full = os.path.join(root, *rel.split("/"))
         after = None
         if os.path.isfile(full):
@@ -95,7 +114,7 @@ def _versions(root, base, changes):
         except ValueError:
             before = None
         found.append((rel, full, before, after))
-    return found
+    return sorted(found, key=lambda item: item[0])
 
 
 def _hook_notes(versions):
@@ -354,9 +373,10 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
     links (bool) read the external links the diff adds and list the ones that look dead (network use, off by default);
     reach (bool) add the entry-point chain of each touched function (seconds long, off by default, so the pre-push hook
     and the comment never wait for it); budget_seconds (int or float, above 0) the time the checks that follow the tests to
-    run may use together: a check not started by then is left out and named in `cut` and in the last section.
+    run may use together: a check not started by then is left out and named in `cut` and in the last section, and the
+    changed files not yet read by then are counted there; every changed file is read otherwise.
     Returns: dict with 'markdown' and the data behind it (touched, tests, stale_anchors, commands, run_all, and the sections
-    duplicates, doc_refs, dependencies, new_links, risky_calls, complexity_growth and reached, which is empty unless
+    duplicates, doc_refs, dependencies, new_links, risky_calls, complexity_growth, assertless_tests, deleted_tests, new_env_reads and reached, which is empty unless
     `reach`, and cut, the names of the checks the time limit left out).
     Raises: ValueError when `links` or `reach` is not a boolean or `budget_seconds` is not a number above 0.
     """
@@ -367,7 +387,8 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
     if type(budget_seconds) not in (int, float) or not budget_seconds > 0:
         raise ValueError("budget_seconds must be a number above 0")
     budget = _Budget(budget_seconds)
-    changes = affected_tests.affected(root, base, limit, view_id)
+    changes = affected_tests.affected(root, base, ALL_ROWS, view_id)
+    tests_to_run = changes["tests"][:limit]
     changed_code = set(changes["changed"]["code"])
     touched = changes["touched_functions"][:MAX_FUNCTIONS]
     callers = {label: budget.ran("callers of the touched functions", lambda: _callers(root, label, view_id), _NOT_READ)
@@ -376,7 +397,7 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
     stale, stale_note = budget.ran("documentation left out of date", lambda: _stale(root, view_id, changed_code),
                                    ([], budget.problem))
     untested = [label for label in touched if callers[label] is None or label not in unread and callers[label][2] == 0]
-    versions = _versions(root, base, changes)
+    versions = _versions(root, base, changes, budget)
     notes, notes_problem = budget.ran("edit checks over the whole diff", lambda: _hook_notes(versions), ("", budget.problem))
     duplicated = budget.ran("duplicated functions", lambda: duplicates_section.review(root, versions),
                             duplicates_section._section(False, problem=budget.problem))
@@ -405,6 +426,20 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
                        diff_sections._section(problem=budget.problem))
     complex_growth = budget.ran("complexity that grew", lambda: diff_sections.grown(versions, touched),
                                 diff_sections._section(problem=budget.problem))
+    changed_tests = set(changes["changed"]["tests"])
+    read = {rel for rel, _full, _before, _after in versions}
+    late = set(budget.unread)
+    late_sentence = f"the time limit of {budget_seconds:g} s ran out first"
+    unread_tests = changed_tests - read - late
+    unread_note = [f"{len(unread_tests)} changed test file(s) were not read: not UTF-8 text."] if unread_tests else []
+    unread_note += [f"{len(late & changed_tests)} changed test file(s) were not read: {late_sentence}."] if late & changed_tests else []
+    unread_files = {*changes["changed"]["code"], *changes["changed"]["other"]} - changed_tests - read - late
+    hollow = budget.ran("tests the diff adds that assert nothing", lambda: tests_section.assertless_tests(versions, changed_tests),
+                        tests_section._section(problem=budget.problem))
+    dropped = budget.ran("tests the diff deletes", lambda: tests_section.deleted(versions, changed_tests),
+                         tests_section._section(problem=budget.problem))
+    env_reads = budget.ran("environment variables the diff starts reading", lambda: env_section.review(root, versions),
+                           env_section._section(problem=budget.problem))
     chains = diff_sections.reached(root, view_id, touched if reach else [])
     lines = [f"## Impact of the change against `{base}`", "",
              f"{changes['counts']['changed_files']} changed file(s), {len(changes['touched_functions'])} touched "
@@ -444,7 +479,12 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
         lines += ["", "Regenerate with `project_manage action=docs generate=true` and review the prose of these entries.", ""]
     else:
         lines += ["No documented entry in the changed files is out of date.", ""]
-    lines += ["### Edit checks over the whole diff", "", notes or notes_problem or "The edit checks find nothing to add.", ""]
+    lines += ["### Edit checks over the whole diff", "", notes or notes_problem or "The edit checks find nothing to add."]
+    if unread_files:
+        lines.append(f"{len(unread_files)} changed file(s) were not read by the checks over the diff: not UTF-8 text.")
+    if late:
+        lines.append(f"{len(late)} changed file(s) were not read by the checks over the diff: {late_sentence}.")
+    lines.append("")
     lines += _duplicate_lines(duplicated, limit)
     lines += _advisory_lines("Documentation that still names removed code", stale_refs, doc_refs_section.describe, limit,
                              "Advisory: update these lines, or keep the old name if the removal was a mistake.")
@@ -476,16 +516,23 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
                              "that is unsafe through a variable or a wrapper is not seen.")
     lines += _advisory_lines("Complexity that grew", complex_growth, diff_sections.describe_grown, limit,
                              f"Advisory: {complexity.NOTE}")
+    lines += _advisory_lines("Tests the diff adds that assert nothing", hollow, tests_section.describe_assertless, limit,
+                             f"Advisory: {assertless.NOTE}", unread_note)
+    lines += _advisory_lines("Tests the diff deletes", dropped, tests_section.describe_deleted, limit,
+                             "Advisory: a test that was renamed or moved to another file is listed too; confirm that what it "
+                             "checked is still tested.", unread_note)
+    lines += _advisory_lines("Environment variables the diff starts reading that no doc names", env_reads, env_section.describe,
+                             limit, f"Advisory: {env_section.NOTE}")
     lines += _advisory_lines("How it is reached", chains, diff_sections.describe_reached, limit,
                              "Advisory: one shortest static chain from an entry point; other chains may exist.",
                              [chains["note"]] if chains["note"] and chains["findings"] else ())
     if touched and not reach:
         lines += ["The entry-point chains of the touched functions are not computed by default: `reach=true` adds them.", ""]
     lines += ["### Tests to run", ""]
-    if changes["tests"]:
-        lines += [f"- `{t['path']}`: {t['why']}" for t in changes["tests"]]
-        if changes.get("omitted"):
-            lines.append(f"- ... and {changes['omitted']['tests']} more")
+    if tests_to_run:
+        lines += [f"- `{t['path']}`: {t['why']}" for t in tests_to_run]
+        if len(changes["tests"]) > len(tests_to_run):
+            lines.append(f"- ... and {len(changes['tests']) - len(tests_to_run)} more")
         lines += [""] + [f"`{c['command']}` (in `{c['cwd']}`)" if c.get("command") else f"{c['reason']} ({', '.join(c['files'])})"
                          for c in changes["commands"]]
     else:
@@ -494,18 +541,21 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
         lines += ["", "Run the whole suite: " + "; ".join(changes["run_all_reasons"]) + "."]
     if changes.get("truncated"):
         lines += ["", changes["note"]]
-    if budget.cut:
-        lines += ["", "### Left out by the time limit", "",
-                  f"The report used up its time limit of {budget_seconds:g} s (`budget_seconds`); these checks did not run:"]
+    if budget.cut or budget.unread:
+        used = f"The report used up its time limit of {budget_seconds:g} s (`budget_seconds`)"
+        lines += ["", "### Left out by the time limit", "", f"{used}; these checks did not run:" if budget.cut else f"{used}."]
         lines += [f"- {name}" for name in budget.cut]
+        if budget.unread:
+            lines += ["", f"{len(budget.unread)} changed file(s) were not read by the checks over the diff."]
     return {"base": base, "markdown": "\n".join(lines).rstrip("\n") + "\n", "touched": touched,
             "callers": {label: (reached[1] if reached else 0) for label, reached in callers.items() if reached is not _NOT_READ},
             "untested": untested, "coupled": coupled, "cycles": cycles, "hotspots": hotspots, "new_without_caller": new_dead, "decisions": decisions, "decisions_note": decisions_note,
             "edit_checks": notes or notes_problem, "duplicates": duplicated,
             "doc_refs": stale_refs, "dependencies": dependencies, "new_links": new_links, "risky_calls": risky,
-            "complexity_growth": complex_growth, "reached": chains,
+            "complexity_growth": complex_growth, "assertless_tests": hollow, "deleted_tests": dropped,
+            "new_env_reads": env_reads, "reached": chains,
             "removed_callers": [item for answer in removed for item in answer["findings"]],
             "signature_callers": [item for answer in resigned for item in answer["findings"]],
-            "stale_anchors": stale, "stale_note": stale_note, "tests": changes["tests"],
+            "stale_anchors": stale, "stale_note": stale_note, "tests": tests_to_run,
             "commands": changes["commands"], "run_all": changes["run_all"], "counts": changes["counts"],
             "cut": budget.cut}

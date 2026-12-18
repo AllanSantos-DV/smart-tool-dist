@@ -9,6 +9,7 @@ import os
 import threading
 import time
 
+import mcp_names
 import redirect_rule
 
 READERS = frozenset({"cat", "head", "sed"})
@@ -20,7 +21,8 @@ WINDOW_S = 600
 TIP_EVERY_S = 600
 MAX_SESSIONS = 256
 TIP = ("You have read {count} source files through the shell in the last minutes. For a question that spans several "
-       "files call mcp__smart-tool__smart_scout(project_root, question) (it returns only the lines that answer); keep "
+       "files call " + mcp_names.display("smart_scout", "(project_root, question)") + " (it returns only the lines "
+       "that answer); keep "
        "cat, head and sed -n for a file you already know and need verbatim.")
 
 _LOCK = threading.Lock()

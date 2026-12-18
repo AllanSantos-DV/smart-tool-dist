@@ -80,17 +80,17 @@ def _python_reason(spec, positional, keywords):
     return f"does not give the required parameter(s) {', '.join(missing)}" if missing else None
 
 
-def _string_end(text, start):
+def string_end(text, start, raw_backtick=False):
+    """The index of the quote that closes the string opened at `start`; `len(text)` or more when it is never closed.
+
+    Parameters: text (str) the source; start (int) the index of the opening quote; raw_backtick (bool) a backslash does not
+    escape inside a backtick string, as in a Go raw string, instead of escaping the next character as in a JavaScript template.
+    """
     quote = text[start]
     index = start + 1
-    while index < len(text):
-        if text[index] == "\\" and quote != "`":
-            index += 2
-        elif text[index] == quote:
-            return index + 1
-        else:
-            index += 1
-    return None
+    while index < len(text) and text[index] != quote:
+        index += 1 if raw_backtick and quote == "`" else 2 if text[index] == "\\" else 1
+    return index
 
 
 def _arguments(text, angles=False):
@@ -105,9 +105,10 @@ def _arguments(text, angles=False):
     while index < len(text):
         char, pair = text[index], text[index:index + 2]
         if char in "'\"`":
-            end = _string_end(text, index)
-            if end is None:
+            end = string_end(text, index, raw_backtick=True)
+            if end >= len(text):
                 return None
+            end += 1
             current.append(text[index:end])
             index = end
             continue

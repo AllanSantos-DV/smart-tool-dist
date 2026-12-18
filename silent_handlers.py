@@ -1,10 +1,12 @@
 """Error handlers that swallow the error, with file, line and the enclosing function of the code graph: in Python a broad
 `except:`, `except Exception:` or `except BaseException:` whose body only passes, continues, returns None, holds `...` or a
-docstring, and in JavaScript and TypeScript a `catch` block that is empty or holds only a comment.
+docstring, and in JavaScript, TypeScript and C# a `catch` block that is empty or holds only a comment (in C# only a catch of
+everything: no type, `Exception` or `System.Exception`, without a `when` filter).
 
 A comment does not make a swallowed error handled, so a comment-only block is listed although ESLint's `no-empty` accepts
 it. A handler that re-raises, logs, calls anything or assigns or returns an error value is not listed. Python is read from
-its syntax tree and the other languages from the token stream of `script_tokens`, so strings and comments never match; a file
+its syntax tree, JavaScript and TypeScript from the token stream of `script_tokens` and C# from the one of the code graph's
+lexer (`risky_calls.csharp_tokens`), so strings and comments never match; a file
 that cannot be read is named in `unparsed` and never read by pattern. The source text is never returned. Nothing is written.
 """
 import ast
@@ -18,12 +20,15 @@ import stack_trace
 DEFAULT_LIMIT = risky_calls.DEFAULT_LIMIT
 PYTHON = risky_calls.PYTHON
 SCRIPT = code_normalize.SCRIPT
+CSHARP = risky_calls.CSHARP
 NOTE = ("Listed: a Python `except:`, `except Exception:` or `except BaseException:` (alone or in a tuple) whose body is only "
         "`pass`, `continue`, `return` or `return None`, `...` or a docstring (kind `pass`, `continue`, `return None`, "
         "`ellipsis` or `docstring`, the last statement deciding), and a JavaScript or TypeScript `catch` block with nothing "
         "in it (kind `empty`) or only a comment (kind `comment`; ESLint's no-empty accepts it, a swallowed error is still "
-        "swallowed). Not listed: a handler that re-raises, logs, calls anything, or assigns or returns an error value, a "
-        "Python handler of a narrow exception (`except KeyError:`), a promise `.catch(...)`, a method or property named "
+        "swallowed), and a C# `catch`, `catch (Exception)` or `catch (System.Exception)` block with nothing in it or only a "
+        "comment (kind `empty` or `comment`). Not listed: a handler that re-raises, logs, calls anything, or assigns or "
+        "returns an error value, a Python or C# handler of a narrow exception (`except KeyError:`, `catch (IOException)`), a "
+        "C# catch with a `when` filter, a promise `.catch(...)`, a method or property named "
         "`catch` and a `catch` in a string or comment. `function` is the innermost function or class of the code graph that holds the line, None at module level. "
         "Files under tests folders and test-named files are skipped unless they are the only code, and so are node_modules, "
         "vendor, third_party and .min. files.")
@@ -97,13 +102,54 @@ def _script(path, text):
     return rows
 
 
+_CS_BROAD = {"Exception", "System.Exception"}
+
+
+def _csharp_broad(tokens, start, stop):
+    """Whether the tokens of a catch's parentheses name `Exception` or `System.Exception`, with an optional variable."""
+    name, index = ([tokens[start].text], start + 1) if start < stop and tokens[start].kind == "ident" else ([], start)
+    while name and index + 1 < stop and tokens[index].text == "." and tokens[index + 1].kind == "ident":
+        name.append(tokens[index + 1].text)
+        index += 2
+    return ".".join(name) in _CS_BROAD and stop - index <= 1
+
+
+def _csharp(text):
+    """The (line, kind) of the empty or comment-only catch-all blocks of a C# file, in line order.
+
+    Raises: ValueError when the lexer does not reach the end of the text or a catch never closes.
+    """
+    tokens, closing = risky_calls.csharp_tokens(text)
+    rows = []
+    for index, token in enumerate(tokens):
+        if token.kind != "ident" or token.text != "catch":
+            continue
+        after, broad = index + 1, True
+        if after < len(tokens) and tokens[after].text == "(":
+            if after not in closing:
+                raise ValueError(f"the parenthesis of the catch at line {token.line} never closes")
+            broad = _csharp_broad(tokens, after + 1, closing[after])
+            after = closing[after] + 1
+        if not broad or after >= len(tokens) or tokens[after].text != "{":
+            continue
+        if after not in closing:
+            raise ValueError(f"the catch block at line {token.line} never closes")
+        if closing[after] == after + 1:
+            between = text[tokens[after].end:tokens[after + 1].start]
+            rows.append((token.line, "comment" if between.strip() else "empty"))
+    return rows
+
+
 def _scan_file(rel, text):
     """The (line, kind) of the silent handlers of a file, read by the reader of its language."""
-    return _python(text) if rel.lower().endswith(PYTHON) else _script(rel, text)
+    lower = rel.lower()
+    if lower.endswith(PYTHON):
+        return _python(text)
+    return _csharp(text) if lower.endswith(CSHARP) else _script(rel, text)
 
 
 def report(root, view_id=None, limit=DEFAULT_LIMIT):
-    """The error handlers of the tracked Python, JavaScript and TypeScript files that swallow the error.
+    """The error handlers of the tracked Python, JavaScript, TypeScript and C# files that swallow the error.
 
     Parameters: root (str) project folder, a git repository; view_id (str or None) index view; limit (int) findings returned.
     Returns: dict {"findings": [{"path", "line", "function": "path::name" of the innermost function or class of the code
@@ -118,7 +164,7 @@ def report(root, view_id=None, limit=DEFAULT_LIMIT):
     by_path = {}
     for symbol in data["symbols"]:
         by_path.setdefault(symbol["path"], []).append(symbol)
-    chosen, left_out, skipped = risky_calls.tracked_code(root, PYTHON + SCRIPT)
+    chosen, left_out, skipped = risky_calls.tracked_code(root, PYTHON + SCRIPT + CSHARP)
     findings, unparsed = [], []
     for rel, text in chosen:
         try:

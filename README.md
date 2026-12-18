@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.96 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.97 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.96 install
+npx @allansantos-dev/smart-tool@0.9.97 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -361,7 +361,12 @@ Redirects) and Maintenance (Setup audit, Startup).
    search of `call_path` from the functions `entry_points` lists, capped by `limit`; it says plainly when no static path
    was found, which does not prove none exists). `reach` is off by default because the chains build the documentation
    model (seconds, up to 25 s on the first use) and the pre-push hook calls this report; without it the report says in
-   one line that `reach=true` adds them. Each appears only when it has something to say. It reads
+   one line that `reach=true` adds them. Each appears only when it has something to say. Three more sections read the
+   changed files at the base and now: the tests the diff adds that hold no assertion (`Tests the diff adds that assert
+   nothing`, by the assertion forms `assertless` knows; a test already in the base text is not new), the tests the diff
+   deletes (`Tests the diff deletes`, by name, a deleted test file included; a renamed test is listed too) and the
+   environment variables the diff starts reading by a literal name that no README or `docs` file names (`Environment
+   variables the diff starts reading that no doc names`, read like `undocumented_env`). It reads
    only. `project_manage action=pr_impact_comment pr=<number> base=<revision>` posts the same report as a comment on that
    pull request through the `gh` CLI, from the project folder, and returns the comment URL. It writes to GitHub with your
    own `gh` login, so it is off until you turn on "Impact report as a pull request comment" in the setup screen (Agent
@@ -435,7 +440,7 @@ Redirects) and Maintenance (Setup audit, Startup).
    `action=ownership` shows, for each of the `limit` hotspot files, its authors by commits and by surviving lines
    (`git shortlog` and `git blame`) and flags the files where one author holds at least `threshold` of the lines (0.8
    by default); `action=complexity` ranks the functions by cyclomatic complexity counted from branch tokens (Python,
-   JavaScript, TypeScript, Go, Java), those at or above `min_complexity` (default 10), as an approximation by tokens.
+   JavaScript, TypeScript, Go, Java, C#, Gosu), those at or above `min_complexity` (default 10), as an approximation by tokens.
    Both take `limit`, read only and write nothing.
    `action=assertless` lists the test functions whose body holds no assertion (candidates: a test that asserts through a
    helper looks assertion-less), under `folder` if given; `action=todo_age` lists the TODO, FIXME and HACK markers in
@@ -496,12 +501,12 @@ Redirects) and Maintenance (Setup audit, Startup).
    `DEFAULT_CONFIG` dict. It reads only and writes nothing.
    `action=silent_handlers` (`limit`, `view_id`) lists the Python `except:`, `except Exception:` and `except BaseException:`
    handlers whose body only passes, continues, returns None, holds `...` or a docstring, and the JavaScript and TypeScript
-   `catch` blocks that are empty or hold only a comment, each with file, line, kind and the enclosing function of the code
+   `catch` blocks that are empty or hold only a comment, and the C# `catch` of every exception that is, each with file, line, kind and the enclosing function of the code
    graph; a handler that re-raises, logs, calls anything or assigns an error value is not listed. A file that does not
    parse is named in `unparsed`. It reads only and writes nothing.
    `action=routes` (`limit`) lists the HTTP routes as method, path and handler with file and line: the Flask and FastAPI
    decorators the entry points recognise, Spring mapping annotations (the class path is the prefix) and Express-style
-   `app.get('/x', handler)` calls; a path that is not a plain string literal is listed with a null path and the reason, never
+   `app.get('/x', handler)` calls and, in C#, ASP.NET Core attributes and `Map*` calls; a path that is not a plain string literal is listed with a null path and the reason, never
    guessed. A prefix given when a router is registered is not applied. It reads only and writes nothing.
    `action=structural_search` (`pattern`, `language`, `limit`) finds code by its syntax shape in the tracked Python, JavaScript or TypeScript files: `$NAME` is one expression (a name used twice must match equal code, so `$A and $A()` finds `x and x()` and not `x and y()`) and `$$$NAME` any run of arguments or statements; Python is matched on its syntax tree and JavaScript and TypeScript on tokens (`$NAME` is one operand: a name, literal or bracketed group with its `.member`, `(call)` and `[index]` suffixes), so strings and comments never match; each match has file, line, enclosing function, the first line of the match and what each metavariable stood for, and it writes nothing;
    `action=dependency_docs` (`package`, optional `query`) names the pages that document a dependency at the version the manifests lock (the lockfile when it satisfies the range), `pinned` ones first (the registry's page of that version, its API documentation, the README at its tag) and the documentation link the package declares marked not pinned; with `query`, when the network use of `web_fetch` is available, it reads those pages and answers from them, and otherwise says why it did not; only the package name and version reach a registry; `license=true` also reads the license the registry declares for that version (npm, PyPI, crates.io), asking the same network use, and a package that declares none says so; a version range with no lockfile is shown as its lower bound and no page is `pinned`;
@@ -527,7 +532,10 @@ Redirects) and Maintenance (Setup audit, Startup).
    each edge, the count left out in `counts.omitted`); `format` is `json` by default and the answer is then unchanged.
    `action=api_breaks` lists the public functions removed or given another signature since the latest tag, each with its
    callers outside the file that defined it (the same finding is an advisory row of `release_check` that never changes
-   `ready`); it says so when the repository has no tag. `action=entry_points` lists where execution starts, grouped by
+   `ready`); it says so when the repository has no tag. `languages` (`python`, `javascript`, `typescript`) reads only the
+   files of those languages and adds the exported functions of JavaScript and TypeScript files (`export function`,
+   `export const f = (...) =>`, `export default function`) removed or re-signed since the tag, with their callers outside
+   the file; an unknown value is refused, and without it the answer is unchanged. `action=entry_points` lists where execution starts, grouped by
    layer: `main` functions and `__main__` blocks, functions with a route annotation, the public functions of the highest
    declared layer (the roots of the call graph without layers) and the `main` and `bin` files of `package.json`, each
    function with the size of its flow and the stamp `docs/scope` records; it reads the model `docs generate=true` starts
@@ -808,7 +816,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.96 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.97 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

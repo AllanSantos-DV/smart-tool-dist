@@ -1,10 +1,11 @@
 """The HTTP routes a project declares, with method, path and handler: Flask and FastAPI decorators in Python, Spring mapping
-annotations in Java and Express-style `app.get('/x', handler)` calls in JavaScript and TypeScript.
+annotations in Java, Express-style `app.get('/x', handler)` calls in JavaScript and TypeScript, and ASP.NET Core in C#
+(`[HttpGet("x")]` attributes under the class `[Route]`, and minimal-API `app.MapGet("/x", handler)` calls).
 
 The shapes recognised are the route annotations of `layers.CONVENTIONS` that `entry_points` treats as entries (`ROUTE`):
 the receivers `app`, `bp`, `blueprint` and `router` and the verbs `get`, `post`, `put`, `delete`, `patch` and `route`, and
 the Spring `*Mapping` annotations. Python is read from its syntax tree, and Java and JavaScript from the token stream of
-`script_tokens`, so strings and comments never match. A path the reader cannot read as a plain string is never guessed: the
+`script_tokens` (C# included), so strings and comments never match. A path the reader cannot read as a plain string is never guessed: the
 route is listed with a null path and the reason, and so is a method it cannot read. A file that cannot be read is named in
 `unparsed`. Nothing is written.
 """
@@ -21,6 +22,7 @@ DEFAULT_LIMIT = risky_calls.DEFAULT_LIMIT
 PYTHON = risky_calls.PYTHON
 SCRIPT = code_normalize.SCRIPT
 JAVA = (".java",)
+CSHARP = risky_calls.CSHARP
 TYPED_SCRIPT = (".ts", ".tsx", ".mts", ".cts")
 NOTE = ("Listed: Flask and FastAPI decorators on the receivers app, bp, blueprint and router (get, post, put, delete, patch, "
         "and route with its methods, GET when it has none), Spring GetMapping, PostMapping, PutMapping, DeleteMapping, "
@@ -33,13 +35,22 @@ NOTE = ("Listed: Flask and FastAPI decorators on the receivers app, bp, blueprin
         "Not seen: a prefix given when a blueprint or router is registered (`url_prefix`, `include_router`, `app.use`), "
         "receivers with other names, chained `router.route('/x').get(...)` and routes built at run time. Files under tests "
         "folders and test-named files are skipped unless they are the only code, and so are node_modules, vendor, "
-        "third_party and .min. files.")
+        "third_party and .min. files. "
+        "C#: the attributes HttpGet, HttpPost, HttpPut, HttpDelete and HttpPatch under the class [Route] (kind annotation; "
+        "[controller] is the class name without Controller and [action] the method name, both lower-cased; a template "
+        "starting with / or ~/ ignores the class route; an [area] token or an unreadable route gives a null path) and the "
+        "calls MapGet, MapPost, MapPut, MapDelete and MapPatch on any receiver, with the MapGroup prefixes of a direct chain. "
+        "When a MapGroup prefix is not a string literal, or the receiver is a variable assigned from MapGroup or typed "
+        "RouteGroupBuilder, the row keeps the literal path and carries a `note` instead of a guessed prefix. Not seen in C#: "
+        "[Route] on a method, HttpHead and HttpOptions, MapMethods, and a route inherited from a base controller.")
 
 _ANNOTATIONS = [name for kind, _words, names in layers.CONVENTIONS if kind == "entry" for name in names]
 _RECEIVERS = {name[1:].split(".")[0] for name in _ANNOTATIONS if "." in name}
 _VERBS = {name.rpartition(".")[2] for name in _ANNOTATIONS if "." in name} - {"route"}
 _SPRING = {"GetMapping": "GET", "PostMapping": "POST", "PutMapping": "PUT", "DeleteMapping": "DELETE",
            "PatchMapping": "PATCH", "RequestMapping": None}
+_HTTP_ATTRIBUTES = {"HttpGet": "GET", "HttpPost": "POST", "HttpPut": "PUT", "HttpDelete": "DELETE", "HttpPatch": "PATCH"}
+_MINIMAL = {"MapGet": "GET", "MapPost": "POST", "MapPut": "PUT", "MapDelete": "DELETE", "MapPatch": "PATCH"}
 _PY_VERBS = _VERBS | {"route"}
 _PATH_KEYWORDS = ("path", "rule")
 
@@ -106,8 +117,14 @@ def _plain_string(found, first, stop):
 
 
 def _type_arguments_end(found, at):
-    """The index after the `<...>` type arguments that start at `at`, or `at` when the `<` does not open a balanced list
-    that reads as types (an operator doubled as in `a < b && c > (d)`, or a `;`, means a comparison)."""
+    """The token index after the `<...>` type arguments that start at token `at`, or `at` when the `<` does not open a balanced
+    list that reads as types (an operator doubled as in `a < b && c > (d)`, or a `;`, means a comparison).
+
+    Unlike `code_normalize._CLike.type_arguments_end`, which walks characters and stops at the first one outside words and
+    type punctuation, this walks the tokens of `script_tokens`, where comments and strings are already single tokens or gone:
+    function types (`() => void`), object types (`{a: string}`), defaults (`T = U`), string literal types and comments inside
+    the list are accepted here and refused there.
+    """
     if at >= len(found) or found[at].text != "<":
         return at
     depth = 0
@@ -122,6 +139,16 @@ def _type_arguments_end(found, at):
             if depth == 0:
                 return index + 1
     return at
+
+
+def _handler_name(found, first, stop):
+    """The handler an argument range names: its dotted name, `<anonymous>` for an inline function, else `<expression>`."""
+    words = [t.text for t in found[first:stop]]
+    dotted = len(words) % 2 == 1 and all(word.isidentifier() if at % 2 == 0 else word == "."
+                                         for at, word in enumerate(words))
+    function = words[0] in ("(", "function", "async", "delegate", "static") \
+        or any(a == "=" and b == ">" for a, b in zip(words, words[1:]))
+    return "".join(words) if dotted else "<anonymous>" if function else "<expression>"
 
 
 def _express(file, text):
@@ -143,13 +170,7 @@ def _express(file, text):
         if len(spans) < 2:
             continue
         path = _plain_string(found, *spans[0])
-        first, stop = spans[-1]
-        words = [t.text for t in found[first:stop]]
-        dotted = len(words) % 2 == 1 and all(word.isidentifier() if at % 2 == 0 else word == "."
-                                             for at, word in enumerate(words))
-        function = words[0] in ("(", "function", "async") or any(a == "=" and b == ">" for a, b in zip(words, words[1:]))
-        handler = "".join(words) if dotted else "<anonymous>" if function else "<expression>"
-        rows.append(_row("call", file, token.line, token.text.upper(), path, handler,
+        rows.append(_row("call", file, token.line, token.text.upper(), path, _handler_name(found, *spans[-1]),
                          None if path is not None else "path is not a plain string literal"))
     return rows
 
@@ -274,6 +295,197 @@ def _java(file, text):
     return rows
 
 
+def _csharp_string(found, first, stop):
+    """The text of the argument found[first:stop] when it is one regular or verbatim string without escapes, else None."""
+    token = found[first].text
+    if stop - first != 1:
+        return None
+    if len(token) >= 2 and token[0] == token[-1] == '"' and not token.startswith('"""') and "\\" not in token:
+        return token[1:-1]
+    if len(token) >= 3 and token.startswith('@"') and token.endswith('"') and '""' not in token[2:-1]:
+        return token[2:-1]
+    return None
+
+
+def _csharp_attributes(found, closing, bracket):
+    """[(simple name without the `Attribute` suffix, index of its `(` or None)] of the attribute list opening at `bracket`."""
+    listed = []
+    for first, stop in script_tokens.arguments(found, closing, bracket):
+        at = first
+        while at + 2 < stop and found[at + 1].text == ".":
+            at += 2
+        name = found[at].text
+        opener = at + 1 if at + 1 < stop and found[at + 1].text == "(" else None
+        listed.append((name[:-9] if name.endswith("Attribute") and len(name) > 9 else name, opener))
+    return listed
+
+
+def _csharp_template(found, closing, opener):
+    """(template, reason) of an attribute: '' when it gives none, None with a reason when it is not a plain string."""
+    if opener is None:
+        return "", None
+    for index, (first, stop) in enumerate(script_tokens.arguments(found, closing, opener)):
+        named = first + 1 < stop and found[first + 1].text == "="
+        if (named and found[first].text == "Template") or (not named and index == 0):
+            template = _csharp_string(found, first + 2 if named else first, stop)
+            return (template, None) if template is not None else (None, "path is not a string literal")
+    return "", None
+
+
+def _csharp_declaration(found, closing, at):
+    """What the declaration after an attribute list ending before `at` is: ("type", index of its keyword), ("method", index
+    of its name) or None. Further attribute lists in between are skipped."""
+    while at < len(found):
+        text = found[at].text
+        if text == "[" and at in closing:
+            at = closing[at] + 1
+        elif text in ("class", "struct", "interface"):
+            return "type", at
+        elif text == "(":
+            name = at - 1
+            if found[name].text == ">":
+                depth = 0
+                while name >= 0:
+                    depth += (found[name].text == ">") - (found[name].text == "<")
+                    if depth == 0:
+                        break
+                    name -= 1
+                name -= 1
+            return ("method", name) if name >= 0 else None
+        elif text in ("{", "}", ";", "="):
+            return None
+        else:
+            at += 1
+    return None
+
+
+def _slashed(*pieces):
+    """The pieces of a route joined under a single leading slash; nothing at all is the root."""
+    return "/" + "/".join(piece.strip("/") for piece in pieces if piece.strip("/"))
+
+
+def _aspnet_path(prefix, template, controller, action):
+    """(path, reason) of an action: the class route and the template joined, an absolute template standing alone, and the
+    `[controller]` and `[action]` tokens replaced; an `[area]` token is never guessed."""
+    if template.startswith("~/") or template.startswith("/"):
+        path = _slashed(template.lstrip("~"))
+    else:
+        path = _slashed(prefix, template)
+    path = path.replace("[controller]", controller).replace("[action]", action.lower())
+    return (None, "the route token [area] is not resolved") if "[area]" in path else (path, None)
+
+
+def _csharp_types(found, closing):
+    """[(index of the keyword, index of the `{`, index of the `}`)] of the classes, structs and interfaces of a C# file."""
+    types = []
+    for index, token in enumerate(found):
+        if token.text not in ("class", "struct", "interface") or index == 0 or found[index - 1].text in (":", ",") \
+                or index + 1 >= len(found) or not found[index + 1].text.isidentifier():
+            continue
+        opener = next((k for k in range(index, len(found)) if found[k].text in ("{", ";")), None)
+        if opener is not None and found[opener].text == "{" and opener in closing:
+            types.append((index, opener, closing[opener]))
+    return types
+
+
+def _group_receivers(found):
+    """The names of the variables a C# file declares as route groups: assigned from an expression with `MapGroup`, or typed
+    `RouteGroupBuilder`."""
+    names = set()
+    for index, token in enumerate(found):
+        if token.text == "RouteGroupBuilder" and index + 1 < len(found) and found[index + 1].text.isidentifier():
+            names.add(found[index + 1].text)
+        elif token.text == "=" and 0 < index < len(found) - 1 and found[index - 1].text.isidentifier() \
+                and found[index + 1].text != "=":
+            for stop in range(index + 1, len(found)):
+                if found[stop].text == ";":
+                    break
+                if found[stop].text == "MapGroup":
+                    names.add(found[index - 1].text)
+                    break
+    return names
+
+
+def _receiver_chain(found, closing, opening, index, groups):
+    """(prefixes, note) of the receiver of the `.MapX(` call whose name is at `index`: the `MapGroup("...")` prefixes of a
+    direct chain, outermost first, and a note when a prefix cannot be read or the receiver is a group variable."""
+    prefixes, note, at = [], None, index - 2
+    while at >= 0:
+        if found[at].text == ")" and at in opening and opening[at] >= 1:
+            opener = opening[at]
+            if found[opener - 1].text == "MapGroup":
+                spans = script_tokens.arguments(found, closing, opener)
+                prefix = _csharp_string(found, *spans[0]) if spans else None
+                if prefix is None:
+                    note = "the prefix of a MapGroup in the receiver is not a string literal, so the path is without it"
+                prefixes.insert(0, prefix)
+            if opener < 2 or found[opener - 2].text != ".":
+                break
+            at = opener - 3
+        else:
+            if found[at].text in groups:
+                note = f"the receiver `{found[at].text}` is a route group whose prefix is not resolved, so the path is without it"
+            break
+    return prefixes, note
+
+
+def _csharp(file, text):
+    """The routes of a C# file: ASP.NET Core attribute routes (`[HttpGet("x")]` under the class `[Route]`) and minimal-API
+    `MapGet`-style calls, a direct `MapGroup("/g")` chain giving the prefix.
+
+    Raises: ValueError when the scanner does not reach the end of the text.
+    """
+    found = script_tokens.tokens(file, text)
+    closing = script_tokens.pairs(found)
+    opening = {stop: start for start, stop in closing.items()}
+    types = _csharp_types(found, closing)
+    class_routes = {}
+    events = []
+    for at, token in enumerate(found):
+        if token.text == "[" and at in closing:
+            attributes = _csharp_attributes(found, closing, at)
+            declaration = _csharp_declaration(found, closing, closing[at] + 1) \
+                if any(name == "Route" or name in _HTTP_ATTRIBUTES for name, _ in attributes) else None
+            for name, opener in attributes if declaration else ():
+                if name == "Route" and declaration[0] == "type":
+                    class_routes.setdefault(declaration[1], []).append(_csharp_template(found, closing, opener)[0])
+                elif name in _HTTP_ATTRIBUTES and declaration[0] == "method":
+                    events.append((at, "attribute", name, opener, declaration[1]))
+        elif token.text in _MINIMAL and at >= 2 and found[at - 1].text == "." and at + 1 < len(found) \
+                and found[at + 1].text == "(":
+            events.append((at, "call", token.text, at + 1, None))
+    groups = _group_receivers(found)
+    rows = []
+    for at, kind, name, opener, where in events:
+        if kind == "call":
+            spans = script_tokens.arguments(found, closing, opener)
+            if len(spans) < 2:
+                continue
+            path = _csharp_string(found, *spans[0])
+            prefixes, note = _receiver_chain(found, closing, opening, at, groups)
+            row = _row("call", file, found[at].line, _MINIMAL[name],
+                       None if path is None else _slashed(*([] if note else prefixes), path), _handler_name(found, *spans[-1]),
+                       None if path is not None else "path is not a plain string literal")
+            if note:
+                row["note"] = note
+            rows.append(row)
+            continue
+        template, reason = _csharp_template(found, closing, opener)
+        inside = [t for t in types if t[1] < at < t[2]]
+        owner = max(inside, key=lambda t: t[1])[0] if inside else None
+        controller = found[owner + 1].text.removesuffix("Controller").lower() if owner is not None else ""
+        action = found[where].text
+        prefixes = class_routes.get(owner, [""])
+        if template is None or None in prefixes:
+            why = reason if template is None else "the path of its class is not a string literal"
+            rows.append(_row("annotation", file, found[where].line, _HTTP_ATTRIBUTES[name], None, action, why))
+            continue
+        for prefix in prefixes:
+            path, why = _aspnet_path(prefix, template, controller, action)
+            rows.append(_row("annotation", file, found[where].line, _HTTP_ATTRIBUTES[name], path, action, why))
+    return rows
+
+
 def _scan_file(rel, text):
     """The routes of a file, read by the reader of its language."""
     lower = rel.lower()
@@ -281,22 +493,25 @@ def _scan_file(rel, text):
         return _python(rel, text)
     if lower.endswith(JAVA):
         return _java(rel, text)
+    if lower.endswith(CSHARP):
+        return _csharp(rel, text)
     return _express(rel, text)
 
 
 def report(root, limit=DEFAULT_LIMIT):
-    """The HTTP routes of the tracked Python, Java, JavaScript and TypeScript files.
+    """The HTTP routes of the tracked Python, Java, C#, JavaScript and TypeScript files.
 
     Parameters: root (str) project folder, a git repository; limit (int) routes returned.
     Returns: dict {"routes": [{"method": str (GET, POST, ..., ANY), or None when unreadable, "path": str or None when it
     cannot be read, "handler": str ("<anonymous>" for an inline function, "<expression>" for any other expression),
-    "file", "line", "kind": "decorator", "annotation" or "call", "reason": str or None (why the path or method is null)}]
+    "file", "line", "kind": "decorator", "annotation" (Spring and ASP.NET attributes) or "call", "reason": str or None (why
+    the path or method is null), and "note": str only on a C# minimal-API row whose group prefix is not resolved}]
     in file and line order, "total": int, "by_method": {method: count}, "unreadable": int (routes with a null path or
     method), "files_checked": int, "files_skipped": int (not readable text), "tests_skipped": int (test files left out
     because other code exists), "unparsed": [{"path", "why"}], "note": str}.
     Raises: ValueError when git cannot list the folder.
     """
-    chosen, left_out, skipped = risky_calls.tracked_code(root, PYTHON + JAVA + SCRIPT)
+    chosen, left_out, skipped = risky_calls.tracked_code(root, PYTHON + JAVA + CSHARP + SCRIPT)
     found, unparsed = [], []
     for rel, text in chosen:
         try:

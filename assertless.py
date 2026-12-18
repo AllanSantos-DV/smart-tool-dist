@@ -44,16 +44,25 @@ def _annotated(lines, start):
     return False
 
 
-def _script_call(lines, start):
-    """True when the callback starting at 1-based line `start` is handed to `it(` or `test(` on that line or in the three
-    lines above it, not past the end of an earlier statement."""
+def _script_call_site(lines, start, pattern=_SCRIPT_TEST):
+    """Where the callback starting at 1-based line `start` is handed to a call `pattern` matches (`it(` or `test(` unless
+    given another): on that line or in the three lines above it, not past the end of an earlier statement.
+
+    Returns: tuple (0-based line index, match of the call up to its opening parenthesis), or None.
+    """
     for number in range(start - 1, max(start - 5, -1), -1):
         text = lines[number]
         if number < start - 1 and text.rstrip().endswith((");", "}", "},")):
-            return False
-        if _SCRIPT_TEST.search(text):
-            return True
-    return False
+            return None
+        found = pattern.search(text)
+        if found:
+            return number, found
+    return None
+
+
+def _script_call(lines, start):
+    """True when the callback starting at 1-based line `start` is handed to `it(` or `test(` (see `_script_call_site`)."""
+    return _script_call_site(lines, start) is not None
 
 
 def _is_test(symbol, exts, lines):

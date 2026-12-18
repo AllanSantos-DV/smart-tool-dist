@@ -1,8 +1,8 @@
 """Cyclomatic complexity per function, counted from the branch tokens of its lines in the source.
 
 The function line ranges are those of the code graph; the branches are counted on the tokens of the file (Python) or on the
-text with comments, strings and regex literals blanked out (JavaScript, TypeScript, Go and Java), never on a syntax tree,
-so the number is an approximation. Nothing is written. `growth` compares the same functions in two versions of a file.
+text with comments, strings and regex literals blanked out (JavaScript, TypeScript, Go and Java) or on the token stream of
+the code graph (C# and Gosu), never on a syntax tree, so the number is an approximation. Nothing is written. `growth` compares the same functions in two versions of a file.
 """
 import bisect
 import io
@@ -13,11 +13,15 @@ import tokenize
 from collections import Counter
 
 import code_graph
+import code_graph_gosu
 import doc_check
 import index_profile
 import index_scope
+import risky_calls
 
 C_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".java")
+CSHARP_SUFFIXES = (".cs",)
+GOSU_SUFFIXES = (".gs", ".gsx")
 FUNCTION_KINDS = ("function", "method")
 SKIPPED_NAMES = ("callback", "anonymous")
 DEFAULT_MIN = 10
@@ -27,7 +31,9 @@ RULE = ("complexity = 1 + the branch tokens inside the function's lines: if, eli
         "conditional expression in Python; if, for, while, case, catch, &&, || and ?? and the ?: operator in JavaScript, "
         "TypeScript, Go and Java. This is an approximation by tokens, not a syntax tree: optional chaining and TypeScript "
         "optional markers are told apart from ?: by their neighbours, a regex literal is found by the character before it, "
-        "and a function nested inside another is counted in both. Highest first, then path and line.")
+        "and a function nested inside another is counted in both. In C# and Gosu, read from their token streams, the branches are "
+        "if, for, foreach, while, case, catch, && and ||, plus and and or in Gosu, and the ?: operator told apart from a nullable "
+        "type, ?., ?[ and the null-coalescing ?? and ?: operators, which are not counted. Highest first, then path and line.")
 NOTE = ("Complexity here is an approximation by tokens (see rule): use it to find the functions to read, not as a metric "
         "to gate on.")
 
@@ -40,6 +46,10 @@ _BLANKED = re.compile(
     r"|(?:(?<=[(,=:\[!&|?{};+\-*%<>~^])|(?<=return)|(?<=typeof))\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*")
 _NOT_TERNARY_NEXT = frozenset(":),=;]}>")
 _NOT_TERNARY_PREV = frozenset("<,")
+_TOKEN_BRANCHES = frozenset(("if", "for", "foreach", "while", "case", "catch"))
+_OPERAND_OPENERS = frozenset(("(", "!", "-", "+", "~"))
+_CLAUSE_ENDS = frozenset((";", "{", "}", ")", "]", "=>"))
+_DECLARATOR_ENDS = frozenset((";", ",", ")", "{", "=>"))
 
 
 def _blank(match):
@@ -85,13 +95,91 @@ def _c_branches(text):
     return dict(found)
 
 
+def _joined(tokens, index, text):
+    """Whether the token after `index` is the operator character `text`, written right against it."""
+    after = tokens[index + 1] if index + 1 < len(tokens) else None
+    return after is not None and after.kind == "op" and after.text == text and after.start == tokens[index].end
+
+
+def _constraint_follows(tokens, index):
+    """Whether the token at `index` is the `where` of a generic constraint, `where T :`, whose colon is not a conditional's."""
+    rest = tokens[index + 1:index + 3]
+    return len(rest) == 2 and rest[0].kind == "ident" and rest[1].kind == "op" and rest[1].text == ":"
+
+
+def _token_ternary(tokens, pairs, index):
+    """Whether the `?` token at `index` starts a conditional expression rather than a nullable type or `?[`.
+
+    An operand must follow it, it must not be `Type? name` closing a declarator, and a `:` must close it at its own nesting
+    level before the clause or the block ends, which also leaves out `int? Find(int id);` and `int? Prop { get; }`.
+    """
+    after = tokens[index + 1] if index + 1 < len(tokens) else None
+    if after is None or not (after.kind in ("ident", "number", "string", "char")
+                             or after.kind == "op" and after.text in _OPERAND_OPENERS):
+        return False
+    if after.kind == "ident" and index + 2 < len(tokens):
+        third = tokens[index + 2]
+        if third.kind == "op" and (third.text in _DECLARATOR_ENDS or third.text == "=" and not _joined(tokens, index + 2, "=")):
+            return False
+    cursor = index + 1
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token.kind == "op":
+            if token.text in ("(", "[") and cursor in pairs:
+                cursor = pairs[cursor]
+            elif token.text == ":":
+                return True
+            elif token.text in _CLAUSE_ENDS:
+                return False
+        elif token.text == "where" and _constraint_follows(tokens, cursor):
+            return False
+        cursor += 1
+    return False
+
+
+def _token_branches(tokens, pairs, words):
+    """Branch tokens of a C# or Gosu token stream: {line: count}. `&&` and `||` are two adjacent operator tokens."""
+    found = Counter()
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        step = 1
+        if token.kind == "ident" and token.text in words:
+            found[token.line] += 1
+        elif token.kind == "op" and token.text in ("&", "|") and _joined(tokens, index, token.text):
+            found[token.line] += 1
+            step = 2
+        elif token.kind == "op" and token.text == "?":
+            if _joined(tokens, index, "?"):
+                step = 2
+            elif _token_ternary(tokens, pairs, index):
+                found[token.line] += 1
+        index += step
+    return dict(found)
+
+
+def _csharp_branches(text):
+    """Branch tokens of C# source from the lexer of the code graph: {line: count}.
+
+    Raises: ValueError when a block comment or string never closes.
+    """
+    tokens, pairs = risky_calls.csharp_tokens(text)
+    return _token_branches(tokens, pairs, _TOKEN_BRANCHES)
+
+
+def _gosu_branches(text):
+    """Branch tokens of Gosu source from the lexer of the code graph: {line: count}."""
+    tokens = code_graph_gosu._lex(text)
+    return _token_branches(tokens, code_graph_gosu._pairs(tokens), _TOKEN_BRANCHES | {"and", "or"})
+
+
 def branches_by_line(path, text):
     """The branch tokens of a source file by line.
 
     Parameters: path (str) file name, whose suffix picks the language; text (str) its content.
     Returns: dict {line (1-based): number of branch tokens that start on it}.
-    Raises: ValueError naming the file when the suffix is not Python, JavaScript, TypeScript, Go or Java, or the text does
-    not tokenize.
+    Raises: ValueError naming the file when the suffix is not Python, JavaScript, TypeScript, Go, Java, C# or Gosu, or the
+    text does not tokenize.
     """
     suffix = os.path.splitext(path)[1].lower()
     try:
@@ -99,6 +187,10 @@ def branches_by_line(path, text):
             return _python_branches(text)
         if suffix in C_SUFFIXES:
             return _c_branches(text)
+        if suffix in CSHARP_SUFFIXES:
+            return _csharp_branches(text)
+        if suffix in GOSU_SUFFIXES:
+            return _gosu_branches(text)
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error
     raise ValueError(f"{path}: no branch counting for the suffix {suffix or '(none)'}")

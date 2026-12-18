@@ -315,6 +315,20 @@ def analyze_files(items):
     """Analyzer symbols of each (path, source) pair, in order, from one analyzer run per language for the pairs not
     seen yet: starting the analyzer costs more than reading a file, so callers with many files pass them together.
     An analysis that failed or timed out is returned empty but not cached, so the next call tries again."""
+    return [symbols for symbols, _reason in _analysis(items)]
+
+
+def analyze_status(path, source):
+    """The analyzer symbols of one TypeScript/JavaScript/Java file and why it has none.
+
+    Returns: tuple (list of symbols; str reason, "" when the file was analyzed and a sentence when the analyzer failed or
+    could not parse the file, in which case the symbols are empty).
+    """
+    return _analysis([(path, source)])[0]
+
+
+def _analysis(items):
+    """`(symbols, reason)` of each (path, source) pair, as `analyze_files` and `analyze_status` give them."""
     keys = [hashlib.sha1(f"{os.path.basename(path)}\0{source}".encode("utf-8")).hexdigest() for path, source in items]
     with _PARSED_LOCK:
         missing = {key: item for key, item in zip(keys, items) if key not in _PARSED}
@@ -326,8 +340,13 @@ def analyze_files(items):
         batch = {f"v{i}/{os.path.basename(path)}": source for i, (_key, path, source) in enumerate(group)}
         analysis = analyzer(batch)
         names = list(batch)
-        result = {key: [dict(s, path=os.path.basename(path)) for s in analysis.get("symbols") or []
-                        if s.get("path") == names[i]] for i, (key, path, _source) in enumerate(group)}
+        diagnostics = analysis.get("diagnostics") or []
+        failure = "; ".join(d.get("reason", "") for d in diagnostics) or "the analyzer did not finish"
+        result = {key: ([dict(s, path=os.path.basename(path)) for s in analysis.get("symbols") or []
+                         if s.get("path") == names[i]],
+                        failure if analysis.get("retryable") else
+                        "; ".join(d.get("reason", "") for d in diagnostics if d.get("path") == names[i]))
+                  for i, (key, path, _source) in enumerate(group)}
         found.update(result)
         with _PARSED_LOCK:
             if not analysis.get("retryable"):
@@ -336,7 +355,7 @@ def analyze_files(items):
                 _PARSED.popitem(last=False)
     with _PARSED_LOCK:
         cached = {key: _PARSED[key] for key in keys if key in _PARSED}
-    return [cached.get(key, found.get(key, [])) for key in keys]
+    return [cached.get(key, found.get(key, ([], ""))) for key in keys]
 
 
 def _touched_lines(before, after):
