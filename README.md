@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.99 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.100 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.99 install
+npx @allansantos-dev/smart-tool@0.9.100 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -505,14 +505,16 @@ Redirects) and Maintenance (Setup audit, Startup).
    line that names a config file that `config.py` reads, or `DEFAULT_CONFIG`, and the keys of a json block that follows
    such a line) that `DEFAULT_CONFIG` does not have, each with file and line; it fails when no `config.py` holds a
    `DEFAULT_CONFIG` dict. It reads only and writes nothing.
-   `action=silent_handlers` (`limit`, `view_id`) lists the Python `except:`, `except Exception:` and `except BaseException:`
+   `action=silent_handlers` (`limit`, `view_id`, `languages`) lists the Python `except:`, `except Exception:` and `except BaseException:`
    handlers whose body only passes, continues, returns None, holds `...` or a docstring, and the JavaScript and TypeScript
    `catch` blocks that are empty or hold only a comment, and the C# `catch` of every exception that is, each with file, line, kind and the enclosing function of the code
-   graph; a handler that re-raises, logs, calls anything or assigns an error value is not listed. A file that does not
+   graph; `languages` (`python`, `javascript`, `typescript`, `csharp`, `java`) reads only those files and is how the Java
+   `catch` of `Exception` or `Throwable` that is empty or holds only a comment is listed (Java is not read without it); a handler that re-raises, logs, calls anything or assigns an error value is not listed. A file that does not
    parse is named in `unparsed`. It reads only and writes nothing.
-   `action=routes` (`limit`) lists the HTTP routes as method, path and handler with file and line: the Flask and FastAPI
+   `action=routes` (`limit`, `languages`) lists the HTTP routes as method, path and handler with file and line: the Flask and FastAPI
    decorators the entry points recognise, Spring mapping annotations (the class path is the prefix) and Express-style
-   `app.get('/x', handler)` calls and, in C#, ASP.NET Core attributes and `Map*` calls; a path that is not a plain string literal is listed with a null path and the reason, never
+   `app.get('/x', handler)` calls and, in C#, ASP.NET Core attributes and `Map*` calls; `languages` (`python`, `java`, `csharp`, `javascript`, `typescript`, `go`) reads only
+   those files and is how Go registrations (`http.HandleFunc`, gin and echo `r.GET`, chi `r.Get`) are listed (Go is not read without it); a path that is not a plain string literal is listed with a null path and the reason, never
    guessed. A prefix given when a router is registered is not applied. It reads only and writes nothing.
    `action=structural_search` (`pattern`, `language`, `limit`) finds code by its syntax shape in the tracked Python, JavaScript or TypeScript files: `$NAME` is one expression (a name used twice must match equal code, so `$A and $A()` finds `x and x()` and not `x and y()`) and `$$$NAME` any run of arguments or statements; Python is matched on its syntax tree and JavaScript and TypeScript on tokens (`$NAME` is one operand: a name, literal or bracketed group with its `.member`, `(call)` and `[index]` suffixes), so strings and comments never match; each match has file, line, enclosing function, the first line of the match and what each metavariable stood for, and it writes nothing;
    `action=dependency_docs` (`package`, optional `query`) names the pages that document a dependency at the version the manifests lock (the lockfile when it satisfies the range), `pinned` ones first (the registry's page of that version, its API documentation, the README at its tag) and the documentation link the package declares marked not pinned; with `query`, when the network use of `web_fetch` is available, it reads those pages and answers from them, and otherwise says why it did not; only the package name and version reach a registry; `license=true` also reads the license the registry declares for that version (npm, PyPI, crates.io), asking the same network use, and a package that declares none says so; a version range with no lockfile is shown as its lower bound and no page is `pinned`;
@@ -538,11 +540,13 @@ Redirects) and Maintenance (Setup audit, Startup).
    each edge, the count left out in `counts.omitted`); `format` is `json` by default and the answer is then unchanged.
    `action=api_breaks` lists the public functions removed or given another signature since the latest tag, each with its
    callers outside the file that defined it (the same finding is an advisory row of `release_check` that never changes
-   `ready`); it says so when the repository has no tag. `languages` (`python`, `javascript`, `typescript`, `csharp`) reads only the
+   `ready`); it says so when the repository has no tag. `languages` (`python`, `javascript`, `typescript`, `csharp`, `java`, `go`) reads only the
    files of those languages and adds the exported functions of JavaScript and TypeScript files (`export function`,
    `export const f = (...) =>`, `export default function`) and the public and protected methods of the public types of C# files
-   (overrides, internal and private members left out; a method made private counts as removed) removed or re-signed since
-   the tag, with their callers outside the file; an unknown value is refused, and without it the answer is unchanged.
+   (overrides, internal and private members left out; a method made private counts as removed), the public and protected methods
+   of the public types of Java files (overrides and package-private members left out; a method given other parameter types
+   counts as removed, one given another return type as re-signed) and the exported functions of Go packages other than `main`
+   (a parameter name alone is not a change) removed or re-signed since the tag, with their callers outside the file; an unknown value is refused, and without it the answer is unchanged.
    `projects` (`"all"`, or a list of project folders) adds `other_projects`: the calls by name in the other registered
    projects to the functions that broke, each project with the sites found or with the reason it could not be read (a
    project without an index is not indexed by this call); without it the answer has no `other_projects`. `action=entry_points` lists where execution starts, grouped by
@@ -710,7 +714,7 @@ Redirects) and Maintenance (Setup audit, Startup).
    `junk-manifests`. The daemon applies the same test at start.
 
    `project_manage action=deps project_root="<project>"` lists the known OSV advisories of every dependency the manifests
-   of the project declare (`package.json`, `requirements*.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`), not only the ones an edit changed; with `transitive=true` it reads the lockfiles (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`) and checks every package they pin, the transitive ones too, listing what it could not check;
+   of the project declare (`package.json`, `requirements*.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`), not only the ones an edit changed; with `transitive=true` it reads the lockfiles (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`, `go.sum`) and checks every package they pin, the transitive ones too, listing what it could not check (a `go.sum` can hold versions the build no longer selects);
    a `package.json` with a `package-lock.json` beside it is checked at the locked version when it satisfies the range. Only package
    names and versions leave the machine, in batches of 100 per ecosystem. The setup audit runs the same check for every
    registered project (a warning per manifest with advisories; the 6 h cache keeps it from asking OSV on every run).
@@ -827,7 +831,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.99 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.100 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.100 - beta
+
+- `project_manage action=api_breaks languages=["java"]` and `["go"]` list the public methods of public Java types and the exported Go functions that were removed or re-signed since the last tag, with their callers.
+- `silent_handlers languages=["java"]` lists empty or comment-only `catch` blocks of `Exception` or `Throwable`; `routes languages=["go"]` lists the routes of net/http, gin, echo and chi.
+- `deps transitive=true` reads `go.sum`. Without these parameters every answer is the one given before.
+
 ## 0.9.99 - beta
 
 - The product page now serves `sitemap.xml` and `robots.txt` (both answered 404): the sitemap lists the page's canonical URL and `robots.txt` names it. Search engines read `robots.txt` only at a host root, so the sitemap is what they find when it is submitted (Search Console, Bing Webmaster) or linked. The Pages publish step refuses a site that lacks either file, whose sitemap is not valid XML listing the canonical URL, or whose `robots.txt` has no `Sitemap:` line for it.

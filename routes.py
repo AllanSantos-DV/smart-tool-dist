@@ -1,6 +1,7 @@
 """The HTTP routes a project declares, with method, path and handler: Flask and FastAPI decorators in Python, Spring mapping
 annotations in Java, Express-style `app.get('/x', handler)` calls in JavaScript and TypeScript, and ASP.NET Core in C#
-(`[HttpGet("x")]` attributes under the class `[Route]`, and minimal-API `app.MapGet("/x", handler)` calls).
+(`[HttpGet("x")]` attributes under the class `[Route]`, and minimal-API `app.MapGet("/x", handler)` calls); with
+`languages`, Go registrations too (`http.HandleFunc`, gin and echo `r.GET`, chi `r.Get`).
 
 The shapes recognised are the route annotations of `layers.CONVENTIONS` that `entry_points` treats as entries (`ROUTE`):
 the receivers `app`, `bp`, `blueprint` and `router` and the verbs `get`, `post`, `put`, `delete`, `patch` and `route`, and
@@ -10,6 +11,7 @@ route is listed with a null path and the reason, and so is a method it cannot re
 `unparsed`. Nothing is written.
 """
 import ast
+import re
 import warnings
 
 import code_normalize
@@ -17,12 +19,15 @@ import entry_points
 import layers
 import risky_calls
 import script_tokens
+import structural_search
 
 DEFAULT_LIMIT = risky_calls.DEFAULT_LIMIT
 PYTHON = risky_calls.PYTHON
 SCRIPT = code_normalize.SCRIPT
 JAVA = (".java",)
 CSHARP = risky_calls.CSHARP
+GO = (".go",)
+LANGUAGES = {**structural_search.LANGUAGES, "java": JAVA, "csharp": CSHARP, "go": GO}
 TYPED_SCRIPT = (".ts", ".tsx", ".mts", ".cts")
 NOTE = ("Listed: Flask and FastAPI decorators on the receivers app, bp, blueprint and router (get, post, put, delete, patch, "
         "and route with its methods, GET when it has none), Spring GetMapping, PostMapping, PutMapping, DeleteMapping, "
@@ -44,6 +49,12 @@ NOTE = ("Listed: Flask and FastAPI decorators on the receivers app, bp, blueprin
         "RouteGroupBuilder, the row keeps the literal path and carries a `note` instead of a guessed prefix. Not seen in C#: "
         "[Route] on a method, HttpHead and HttpOptions, MapMethods, and a route inherited from a base controller.")
 
+GO_NOTE = ("Go: the calls `HandleFunc` and `Handle` on any receiver (method ANY, the method of a `GET /path` pattern, or the one "
+           "of `Handle(\"GET\", \"/path\", handler)`), the upper-case `GET`, `POST`, `PUT`, `DELETE`, `PATCH` and `Any` of gin and "
+           "echo, and the `Get`, `Post`, `Put`, `Delete` and `Patch` of chi when the path is a literal starting with `/`; a "
+           "path that is not a plain string literal has path null and a `reason`. Not seen in Go: a prefix given by `Group`, "
+           "`Route` or `Mount`, a router built through a wrapper, and routes registered at run time.")
+
 _ANNOTATIONS = [name for kind, _words, names in layers.CONVENTIONS if kind == "entry" for name in names]
 _RECEIVERS = {name[1:].split(".")[0] for name in _ANNOTATIONS if "." in name}
 _VERBS = {name.rpartition(".")[2] for name in _ANNOTATIONS if "." in name} - {"route"}
@@ -52,6 +63,10 @@ _SPRING = {"GetMapping": "GET", "PostMapping": "POST", "PutMapping": "PUT", "Del
 _HTTP_ATTRIBUTES = {"HttpGet": "GET", "HttpPost": "POST", "HttpPut": "PUT", "HttpDelete": "DELETE", "HttpPatch": "PATCH"}
 _MINIMAL = {"MapGet": "GET", "MapPost": "POST", "MapPut": "PUT", "MapDelete": "DELETE", "MapPatch": "PATCH"}
 _PY_VERBS = _VERBS | {"route"}
+_GO_UPPER = {"GET", "POST", "PUT", "DELETE", "PATCH"}
+_GO_TITLE = {"Get": "GET", "Post": "POST", "Put": "PUT", "Delete": "DELETE", "Patch": "PATCH"}
+_GO_ANY = {"Any", "Handle", "HandleFunc"}
+_GO_PATTERN = re.compile(r"(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) (/.*)")
 _PATH_KEYWORDS = ("path", "rule")
 
 
@@ -486,9 +501,45 @@ def _csharp(file, text):
     return rows
 
 
+def _go(file, text):
+    """The routes of a Go file: `receiver.Verb(path, handler)` calls of the standard library, gin, echo and chi.
+
+    Raises: ValueError when the scanner does not reach the end of the text.
+    """
+    found = script_tokens.tokens(file, text)
+    closing = script_tokens.pairs(found)
+    rows = []
+    for index, token in enumerate(found):
+        name = token.text
+        if name not in _GO_UPPER | _GO_ANY | set(_GO_TITLE) or index < 2 or found[index - 1].text != "." \
+                or index + 1 >= len(found) or found[index + 1].text != "(":
+            continue
+        spans = script_tokens.arguments(found, closing, index + 1)
+        if len(spans) < 2:
+            continue
+        method = "ANY" if name in _GO_ANY else _GO_TITLE.get(name, name)
+        path = _plain_string(found, *spans[0])
+        if name == "Handle" and len(spans) == 3 and path in {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}:
+            method, path = path, _plain_string(found, *spans[1])
+        elif name in _GO_ANY and path is not None and _GO_PATTERN.fullmatch(path):
+            method, path = _GO_PATTERN.fullmatch(path).groups()
+        elif path is not None and name not in _GO_ANY and not path.startswith("/"):
+            continue
+        if path is None and (name in _GO_TITLE or name in _GO_ANY):
+            continue
+        if name in _GO_TITLE and found[spans[-1][0]].text in ("&", "*"):
+            continue
+        handler = "<anonymous>" if found[spans[-1][0]].text == "func" else _handler_name(found, *spans[-1])
+        rows.append(_row("call", file, token.line, method, path, handler,
+                         None if path is not None else "path is not a plain string literal"))
+    return rows
+
+
 def _scan_file(rel, text):
     """The routes of a file, read by the reader of its language."""
     lower = rel.lower()
+    if lower.endswith(GO):
+        return _go(rel, text)
     if lower.endswith(PYTHON):
         return _python(rel, text)
     if lower.endswith(JAVA):
@@ -498,10 +549,28 @@ def _scan_file(rel, text):
     return _express(rel, text)
 
 
-def report(root, limit=DEFAULT_LIMIT):
+def _extensions(languages):
+    """The suffixes to read: those of every language `languages` names, or the ones read when it is None (not Go).
+
+    Raises: ValueError when `languages` is not a non-empty list of names `LANGUAGES` holds.
+    """
+    if languages is None:
+        return PYTHON + JAVA + CSHARP + SCRIPT
+    accepted = ", ".join(LANGUAGES)
+    if not isinstance(languages, list) or not languages:
+        raise ValueError(f"languages must be a non-empty list of: {accepted}.")
+    unknown = [item for item in languages if not isinstance(item, str) or item not in LANGUAGES]
+    if unknown:
+        raise ValueError(f"languages: unknown value {unknown[0]!r}; use one or more of: {accepted}.")
+    return tuple(ext for language in dict.fromkeys(languages) for ext in LANGUAGES[language])
+
+
+def report(root, limit=DEFAULT_LIMIT, languages=None):
     """The HTTP routes of the tracked Python, Java, C#, JavaScript and TypeScript files.
 
-    Parameters: root (str) project folder, a git repository; limit (int) routes returned.
+    Parameters: root (str) project folder, a git repository; limit (int) routes returned; languages (list of str or None)
+    `python`, `java`, `csharp`, `javascript`, `typescript` and `go`: read only the files of those languages, Go among them;
+    None reads Python, Java, C#, JavaScript and TypeScript and keeps the answer as it was.
     Returns: dict {"routes": [{"method": str (GET, POST, ..., ANY), or None when unreadable, "path": str or None when it
     cannot be read, "handler": str ("<anonymous>" for an inline function, "<expression>" for any other expression),
     "file", "line", "kind": "decorator", "annotation" (Spring and ASP.NET attributes) or "call", "reason": str or None (why
@@ -509,9 +578,9 @@ def report(root, limit=DEFAULT_LIMIT):
     in file and line order, "total": int, "by_method": {method: count}, "unreadable": int (routes with a null path or
     method), "files_checked": int, "files_skipped": int (not readable text), "tests_skipped": int (test files left out
     because other code exists), "unparsed": [{"path", "why"}], "note": str}.
-    Raises: ValueError when git cannot list the folder.
+    Raises: ValueError when `languages` is not a non-empty list of known names or git cannot list the folder.
     """
-    chosen, left_out, skipped = risky_calls.tracked_code(root, PYTHON + JAVA + CSHARP + SCRIPT)
+    chosen, left_out, skipped = risky_calls.tracked_code(root, _extensions(languages))
     found, unparsed = [], []
     for rel, text in chosen:
         try:
@@ -525,4 +594,4 @@ def report(root, limit=DEFAULT_LIMIT):
     return {"routes": found[:limit], "total": len(found), "by_method": by_method,
             "unreadable": sum(row["path"] is None or row["method"] is None for row in found),
             "files_checked": len(chosen) - len(unparsed), "files_skipped": skipped, "tests_skipped": left_out,
-            "unparsed": unparsed, "note": NOTE}
+            "unparsed": unparsed, "note": NOTE if languages is None or "go" not in languages else f"{NOTE} {GO_NOTE}"}

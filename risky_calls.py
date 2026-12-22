@@ -52,7 +52,7 @@ NOTE = ("Listed: subprocess calls and os.system with shell=True or a command tha
 _TEST_FOLDERS = {"tests", "test", "__tests__"}
 _VENDOR_FOLDERS = {"node_modules", "vendor", "third_party"}
 _TEST_PROJECT = re.compile(r"(?:^|[.\-_])tests?$|[a-z0-9](?-i:Tests?)$", re.I)
-_TEST_NAME = re.compile(r"^(?:test_.*\.py|.*_test\.py|conftest\.py|.*\.(?:test|spec)\.[cm]?[jt]sx?|.*Tests?\.cs|.*\.Tests\.ps1)$")
+_TEST_NAME = re.compile(r"^(?:test_.*\.py|.*_test\.py|conftest\.py|.*\.(?:test|spec)\.[cm]?[jt]sx?|.*Tests?\.cs|.*_test\.go|.*\.Tests\.ps1)$")
 _SHELL_CALLS = {"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output", "subprocess.Popen"}
 _PICKLE = {"pickle.load", "pickle.loads", "cPickle.load", "cPickle.loads", "_pickle.load", "_pickle.loads"}
 _YAML = {"yaml.load", "yaml.load_all"}

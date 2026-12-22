@@ -29,7 +29,7 @@ MAX_PACKAGES = 5
 BATCH_SIZE = 100
 AUDIT_MAX_MANIFESTS = 50
 LOCK_MAX_PACKAGES = 5000
-LOCKFILES = {"package-lock.json": "npm", "poetry.lock": "PyPI", "uv.lock": "PyPI", "Cargo.lock": "crates.io"}
+LOCKFILES = {"package-lock.json": "npm", "poetry.lock": "PyPI", "uv.lock": "PyPI", "Cargo.lock": "crates.io", "go.sum": "Go"}
 AUDIT_MAX_DEPTH = 4
 AUDIT_SKIP_DIRS = frozenset(("node_modules", "vendor", "dist", "build", "target", "__pycache__", "venv", "site-packages"))
 MAX_IDS_SHOWN = 5
@@ -591,8 +591,26 @@ def _toml_locked(data, cargo):
             and _registry_package(entry, cargo)]
 
 
+def _go_sum_locked(text):
+    """Every (module, version) a go.sum hashes the source of: the `module version hash` lines, not the `version/go.mod` ones,
+    which only record the module's go.mod.
+
+    Raises: ValueError naming the first line that is not `module version hash`.
+    """
+    pairs = []
+    for number, line in enumerate(text.splitlines(), 1):
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) != 3 or not fields[2].startswith("h1:"):
+            raise ValueError(f"not a valid go.sum: line {number} is not `module version hash`")
+        if not fields[1].endswith("/go.mod"):
+            pairs.append((fields[0], fields[1]))
+    return pairs
+
+
 def locked_packages(rel, text):
-    """The pinned packages of one lockfile.
+    """The pinned packages of one lockfile (package-lock.json, poetry.lock, uv.lock, Cargo.lock or go.sum).
 
     Parameters: rel (str) the lockfile's path (its file name picks the format); text (str) its content.
     Returns: list of (name, version) in file order, duplicates kept out.
@@ -601,6 +619,8 @@ def locked_packages(rel, text):
     Technical doc: docs/scope/technical/_root.md#dependency_notice.py::locked_packages
     """
     name = os.path.basename(rel)
+    if name == "go.sum":
+        return list(dict.fromkeys(_go_sum_locked(text)))
     try:
         data = json.loads(text) if name == "package-lock.json" else tomllib.loads(text)
     except (ValueError, tomllib.TOMLDecodeError) as exc:
@@ -612,8 +632,10 @@ def locked_packages(rel, text):
 
 
 def transitive_audit(root):
-    """Advisories of every package a lockfile pins (package-lock.json, poetry.lock, uv.lock, Cargo.lock), the transitive
-    ones the manifests never name.
+    """Advisories of every package a lockfile pins (package-lock.json, poetry.lock, uv.lock, Cargo.lock, go.sum), the
+    transitive ones the manifests never name. A go.sum can still hold versions the build no longer selects, so a Go finding
+    is a version the file pins, not proof that the build links it; OSV takes the pseudo-versions and `+incompatible`
+    versions it holds too, so they are asked about.
 
     Parameters: root (str) project folder.
     Returns: dict {"checked": packages asked about, "lockfiles": [{"path", "ecosystem", "packages", "vulnerable":

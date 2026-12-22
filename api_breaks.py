@@ -11,6 +11,7 @@ import posixpath
 import re
 
 import affected_tests
+import api_surface
 import code_graph
 import cross_project_search
 import doc_check
@@ -25,7 +26,8 @@ import signature_preview
 import structural_search
 
 DEFAULT_LIMIT = 30
-LANGUAGES = {**structural_search.LANGUAGES, "csharp": doc_check.CSHARP}
+LANGUAGES = {**structural_search.LANGUAGES, "csharp": doc_check.CSHARP, "java": doc_check.JAVA, "go": doc_check.GO}
+SURFACE_LANGUAGES = ("java", "go")
 SCRIPT_LANGUAGES = ("javascript", "typescript")
 
 RULE = ("Compared with the latest tag reachable from HEAD, working tree included: a public function (no private segment in "
@@ -60,6 +62,16 @@ CROSS_RULE = ("With `projects`, the code graph of every other registered project
               "that is bare or reached through a module or object, so a call through a framework, a string, an import or a name "
               "built at run time is not seen and a function of the same name in that project can be listed by mistake; a "
               "project without a readable index is named with the reason and is never indexed by this call.")
+JAVA_RULE = ("For Java a method counts when it is public or protected, or a member of an interface, in a type that is public or "
+             "protected at every level, and is not an `@Override`: it is `removed` when the file no longer offers that name with "
+             "those parameter types publicly (a method made private or package-private, or given other parameter types, counts), "
+             "and `resigned` when its return type differs; an annotation, a modifier or a parameter name alone is not a change. "
+             "Package-private types, fields and types are not compared.")
+GO_RULE = ("For Go a function or method counts when it is exported, in a package other than `main` and outside `_test.go` files, "
+           "leaving out the methods Go interfaces make common (`Error`, `Read`, `ServeHTTP`, `String`, `Write`, `Unwrap`, and "
+           "`Len`, `Less` and `Swap` of a sortable type): it is `removed` when the file no longer defines its name, and `resigned` "
+           "when its parameter types, type parameters or results differ; a parameter name alone is not a change. Types, constants "
+           "and variables are not compared.")
 MAX_SITES = 5
 NO_TAG = "The repository has no tag, so there is no release to compare the public API with."
 
@@ -553,10 +565,11 @@ def _public_method(function):
     return bool(function.get("required")) and function.get("kind") in ("function", "method")
 
 
-def _by_language(languages, python, script, empty, csharp=None):
+def _by_language(languages, python, script, empty, csharp=None, surface=None):
     """A review that sends each file to the reader of its language and gives `empty` for a file of a language not asked for."""
     extensions = {language: LANGUAGES[language] for language in languages}
     scripts = tuple(ext for language in languages if language in SCRIPT_LANGUAGES for ext in extensions[language])
+    surfaces = tuple(ext for language in languages if language in SURFACE_LANGUAGES for ext in extensions[language])
 
     def review(root, rel, before, after):
         if "python" in extensions and rel.endswith(extensions["python"]):
@@ -565,8 +578,21 @@ def _by_language(languages, python, script, empty, csharp=None):
             return script(root, rel, before, after)
         if "csharp" in extensions and rel.endswith(extensions["csharp"]):
             return csharp(root, rel, before, after)
+        if rel.endswith(surfaces):
+            return surface(root, rel, before, after)
         return empty
     return review
+
+
+def _unreadable(review, unread):
+    """`review` that names a file the reader could not parse in `unread` and gives nothing for it, instead of failing the whole report."""
+    def run(root, rel, before, after):
+        try:
+            return review(root, rel, before, after)
+        except ValueError as exc:
+            unread.append(str(exc))
+            return {"removed": [], "changed": [], "findings": [], "note": ""}
+    return run
 
 
 def _tagged(review):
@@ -613,10 +639,12 @@ def _read(root, base, view_id, languages=None):
         pair = functools.lru_cache(maxsize=None)(lambda rel, before, after: _script_pair(root, base, rel, before, after, unread))
         review = _by_language(languages, review, functools.partial(_script_removed, pair=pair),
                               {"removed": [], "findings": [], "note": ""},
-                              functools.partial(removed_callers.review, visible=_public_method))
+                              functools.partial(removed_callers.review, visible=_public_method),
+                              _unreadable(functools.partial(removed_callers.review, reader=api_surface.functions), unread))
         signature_review = _by_language(languages, signature_review, functools.partial(_script_resigned, pair=pair),
                                         {"changed": [], "findings": [], "note": ""},
-                                        functools.partial(removed_callers.signature_review, visible=_public_method))
+                                        functools.partial(removed_callers.signature_review, visible=_public_method),
+                                        _unreadable(functools.partial(removed_callers.signature_review, reader=api_surface.functions), unread))
     removed, problem = pr_impact._reviewed(root, versions, changed_code, _tagged(review), "removed", "removed functions")
     resigned, resigned_problem = pr_impact._reviewed(root, versions, changed_code, _tagged(signature_review), "changed",
                                                      "functions with a changed signature")
@@ -680,8 +708,9 @@ def report(root, view_id=None, limit=DEFAULT_LIMIT, languages=None, projects=Non
     """The public functions removed or re-signed since the latest tag, with their callers outside the defining file.
 
     Parameters: root (str) project folder; view_id (str or None) index view; limit (int) rows in each list; languages (list
-    of str or None) `python`, `javascript`, `typescript` and `csharp`: read only the files of those languages, the script
-    ones by their exported functions and the C# ones by their public methods; None keeps the answer that reads every changed code file as it is and adds no key.
+    of str or None) `python`, `javascript`, `typescript`, `csharp`, `java` and `go`: read only the files of those languages,
+    the script ones by their exported functions, the C# and Java ones by their public methods and the Go ones by their
+    exported functions; None keeps the answer that reads every changed code file as it is and adds no key.
     Returns: dict {"tag": str or None (None when the repository has no tag; both lists are then empty), "removed":
     [{"name", "path", "callers": [{"path", "line"}] (up to 5), "total": int, "also_defined_in": [paths]}], "resigned": same
     rows for the functions with another signature, "counts": {"removed", "resigned", "callers"} (whole totals, before
@@ -698,7 +727,8 @@ def report(root, view_id=None, limit=DEFAULT_LIMIT, languages=None, projects=Non
     if projects is not None:
         cross_project_search.validate(projects)
     rule = RULE if asked is None else " ".join([RULE, *(text for names, text in ((SCRIPT_LANGUAGES, SCRIPT_RULE),
-                                                                                  (("csharp",), CSHARP_RULE))
+                                                                                  (("csharp",), CSHARP_RULE),
+                                                                                  (("java",), JAVA_RULE), (("go",), GO_RULE))
                                                         if any(name in asked for name in names))])
     extra = {} if asked is None else {"languages": asked}
     if projects is not None:

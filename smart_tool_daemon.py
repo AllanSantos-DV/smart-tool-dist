@@ -474,7 +474,7 @@ TOOLS = [
                 "threshold": {"type": "number", "minimum": 0.5, "maximum": 1, "default": 0.8, "description": "ownership: share of a file's surviving lines one author must hold to flag the file"},
                 "params": {"type": "string", "description": "signature_preview: the proposed parameter list of symbol, as written between the parentheses (a method lists its receiver first; an empty string for none)"},
                 "min_callers": {"type": "integer", "minimum": 0, "maximum": 100000, "default": 0, "description": "find_symbols: fewest distinct functions that call a symbol"},
-                "transitive": {"type": "boolean", "default": False, "description": "deps: check every package a lockfile pins (package-lock.json, poetry.lock, uv.lock, Cargo.lock), the transitive ones too, instead of the declared dependencies"},
+                "transitive": {"type": "boolean", "default": False, "description": "deps: check every package a lockfile pins (package-lock.json, poetry.lock, uv.lock, Cargo.lock, go.sum), the transitive ones too, instead of the declared dependencies"},
                 "body": {"type": "boolean", "default": False, "description": "find_symbols: also return the text of each definition found (at most 120 lines each), so one call replaces the range and a second read"},
                 "min_complexity": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 10, "description": "complexity: lowest cyclomatic complexity listed"},
                 "text": {"type": "string", "description": "stack_trace: the pasted Python, Node or Java traceback; save_research_note: the finished answer of the research, as Markdown"},
@@ -490,7 +490,7 @@ TOOLS = [
                 "project_root": {"type": "string"}, "project_id": {"type": "string"},
                 "job_id": {"type": "string"}, "watch": {"type": "boolean"},
                 "manual": {"type": "boolean"}, "force_scope": {"type": "boolean"},
-                "languages": {"type": "array", "items": {"type": "string", "enum": ["python", "javascript", "typescript", "csharp"]}, "description": "api_breaks: read only the files of these languages, JavaScript and TypeScript by their exported functions (export function, export const f = (...) =>, export default function) and C# by the public methods of public types; an unknown value is refused; absent, the answer is the one without a language choice"},
+                "languages": {"type": "array", "items": {"type": "string", "enum": ["python", "javascript", "typescript", "csharp", "java", "go"]}, "description": "api_breaks: read only the files of these languages, JavaScript and TypeScript by their exported functions (export function, export const f = (...) =>, export default function), C# and Java by the public methods of public types and Go by the exported functions; silent_handlers and routes: read only the files of these languages, which is how silent_handlers reads Java and routes reads Go (each refuses a name it cannot read, the other actions ignore it); an unknown value is refused; absent, the answer is the one without a language choice"},
                 "projects": {"anyOf": [{"type": "string", "enum": [cross_project_search.ALL]},
                                        {"type": "array", "minItems": 1, "items": {"type": "string"}}],
                              "description": "api_breaks: also list, under other_projects, the calls by name in the other registered projects (\"all\") or in the folders listed to the functions that were removed or re-signed; a project without an index is named with the reason and not indexed; absent, the answer has no other_projects"},
@@ -3025,7 +3025,7 @@ def _project_action(arguments):
         if action=='silent_handlers':
             import silent_handlers
             limit=_parse_bounded_int(arguments.get('limit'),default=30,min_v=1,max_v=200,field_name='limit')
-            return silent_handlers.report(project['root'],arguments.get('view_id'),limit)
+            return silent_handlers.report(project['root'],arguments.get('view_id'),limit,languages=arguments.get('languages'))
         if action=='structural_search':
             import structural_search
             limit=_parse_bounded_int(arguments.get('limit'),default=30,min_v=1,max_v=200,field_name='limit')
@@ -3042,7 +3042,7 @@ def _project_action(arguments):
         if action=='routes':
             import routes
             limit=_parse_bounded_int(arguments.get('limit'),default=30,min_v=1,max_v=200,field_name='limit')
-            return routes.report(project['root'],limit)
+            return routes.report(project['root'],limit,languages=arguments.get('languages'))
         if action=='blocking_in_async':
             import blocking_in_async
             limit=_parse_bounded_int(arguments.get('limit'),default=30,min_v=1,max_v=200,field_name='limit')
