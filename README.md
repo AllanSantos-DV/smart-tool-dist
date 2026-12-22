@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.97 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.98 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.97 install
+npx @allansantos-dev/smart-tool@0.9.98 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -120,6 +120,11 @@ installs the web runtime, registers a per-user Scheduled Task that starts the tr
 `http://127.0.0.1:8765`. A busy port is retried for a few seconds (the old daemon may still be closing) and the port
 the clients already hold is kept; another free port is used, and announced in `~/.smart-tool/data/daemon.json`, only
 when a program keeps the port.
+
+OpenCode is not registered by the installer, but it reaches the same daemon as a remote MCP server: add
+`"mcp": {"servers": {"smart-tool": {"type": "remote", "url": "http://127.0.0.1:8765/mcp"}}}` (the form its MCP page documents; tested with 1.18.29) to its `opencode.json` and check it with
+`opencode mcp list` (the port is the one in `~/.smart-tool/data/daemon.json`). There is no hook there, so no session
+report and no redirect. Proof and steps: `docs/research/2026-12-19-opencode-alcanca-o-daemon.md`.
 
 State lives in `~/.smart-tool`: `config.json`, your model adapters in `adapters/` and indexes, caches and logs in
 `data/`. Secrets (API keys) are encrypted with Windows DPAPI for your user.
@@ -366,8 +371,9 @@ Redirects) and Maintenance (Setup audit, Startup).
    nothing`, by the assertion forms `assertless` knows; a test already in the base text is not new), the tests the diff
    deletes (`Tests the diff deletes`, by name, a deleted test file included; a renamed test is listed too) and the
    environment variables the diff starts reading by a literal name that no README or `docs` file names (`Environment
-   variables the diff starts reading that no doc names`, read like `undocumented_env`). It reads
-   only. `project_manage action=pr_impact_comment pr=<number> base=<revision>` posts the same report as a comment on that
+   variables the diff starts reading that no doc names`, read like `undocumented_env`); a fourth lists the `TODO`, `FIXME`
+   and `HACK` comments the diff adds (`Markers the diff adds (TODO, FIXME, HACK)`, read from comments only, so a marker
+   that only moved is not new). It reads only. `project_manage action=pr_impact_comment pr=<number> base=<revision>` posts the same report as a comment on that
    pull request through the `gh` CLI, from the project folder, and returns the comment URL. It writes to GitHub with your
    own `gh` login, so it is off until you turn on "Impact report as a pull request comment" in the setup screen (Agent
    rules; `"pr_comment": "on"` in `config.json`); with it off, or with `gh` missing or not logged in, it refuses and
@@ -532,10 +538,14 @@ Redirects) and Maintenance (Setup audit, Startup).
    each edge, the count left out in `counts.omitted`); `format` is `json` by default and the answer is then unchanged.
    `action=api_breaks` lists the public functions removed or given another signature since the latest tag, each with its
    callers outside the file that defined it (the same finding is an advisory row of `release_check` that never changes
-   `ready`); it says so when the repository has no tag. `languages` (`python`, `javascript`, `typescript`) reads only the
+   `ready`); it says so when the repository has no tag. `languages` (`python`, `javascript`, `typescript`, `csharp`) reads only the
    files of those languages and adds the exported functions of JavaScript and TypeScript files (`export function`,
-   `export const f = (...) =>`, `export default function`) removed or re-signed since the tag, with their callers outside
-   the file; an unknown value is refused, and without it the answer is unchanged. `action=entry_points` lists where execution starts, grouped by
+   `export const f = (...) =>`, `export default function`) and the public and protected methods of the public types of C# files
+   (overrides, internal and private members left out; a method made private counts as removed) removed or re-signed since
+   the tag, with their callers outside the file; an unknown value is refused, and without it the answer is unchanged.
+   `projects` (`"all"`, or a list of project folders) adds `other_projects`: the calls by name in the other registered
+   projects to the functions that broke, each project with the sites found or with the reason it could not be read (a
+   project without an index is not indexed by this call); without it the answer has no `other_projects`. `action=entry_points` lists where execution starts, grouped by
    layer: `main` functions and `__main__` blocks, functions with a route annotation, the public functions of the highest
    declared layer (the roots of the call graph without layers) and the `main` and `bin` files of `package.json`, each
    function with the size of its flow and the stamp `docs/scope` records; it reads the model `docs generate=true` starts
@@ -590,7 +600,8 @@ Redirects) and Maintenance (Setup audit, Startup).
    call, with no port written anywhere. The install and the uninstall refuse and restore exactly as for `pre-commit`.
    `commit_hook_install hook=pre-push docs=true` also lists, at every push, the public functions of the pushed range that
    have no docstring or whose technical entry under `docs/scope` has no `Feature` line (or no entry); without `docs/scope`
-   it says the Feature lines were not checked. The option is the `--docs` flag of the written command, so installing again
+   it says the Feature lines were not checked. When the project has a `CHANGELOG.md` and the range changes public functions
+   without editing it, one more line names the functions and says so. The option is the `--docs` flag of the written command, so installing again
    without it writes the plain hook, which is byte for byte the one written without the option; it never blocks either.
    `commit_hook_install hook=pre-push links=true` adds the `--links` flag the same way: the summary then also reads the
    external links each pushed range adds, at most 10 URLs per range, over the network, and lists the ones that look
@@ -816,7 +827,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.97 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.98 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

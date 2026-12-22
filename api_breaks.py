@@ -12,15 +12,21 @@ import re
 
 import affected_tests
 import code_graph
+import cross_project_search
 import doc_check
 import doc_scope
+import indexer
 import pr_impact
+import project_admission
+import project_identity
 import release_notes
 import removed_callers
 import signature_preview
 import structural_search
 
 DEFAULT_LIMIT = 30
+LANGUAGES = {**structural_search.LANGUAGES, "csharp": doc_check.CSHARP}
+SCRIPT_LANGUAGES = ("javascript", "typescript")
 
 RULE = ("Compared with the latest tag reachable from HEAD, working tree included: a public function (no private segment in "
         "its name) is `removed` when a changed code file no longer defines its name (a rename counts), and `resigned` when "
@@ -44,6 +50,17 @@ SCRIPT_RULE = ("For JavaScript and TypeScript a function counts when it is expor
                "as exports of the file; a target that cannot be read (a package, an alias, a missing or unparsable file) or "
                "that re-exports again is named in the note. A name imported from another module and exported by list is a "
                "re-export, named in the note, not a removed function.")
+CSHARP_RULE = ("For C# a function counts when it is a public method, constructor or operator or protected member of a public type, as the C# "
+               "reader sees it, overrides excluded (a method that becomes an override is listed as `removed`): it is `removed` when the file no "
+               "longer offers its name outside the assembly (a method made private or internal counts), and `resigned` when its "
+               "parameters or return type differ (a modifier alone is not a change). Properties and types are not compared, and internal types are not part of the API.")
+CROSS_RULE = ("With `projects`, the code graph of every other registered project (or the registered projects among the folders listed; "
+              "a folder that is not one is named as skipped) is read too, and "
+              "`other_projects` lists the calls in it that name a removed or re-signed function: by name only, as an unresolved call "
+              "that is bare or reached through a module or object, so a call through a framework, a string, an import or a name "
+              "built at run time is not seen and a function of the same name in that project can be listed by mistake; a "
+              "project without a readable index is named with the reason and is never indexed by this call.")
+MAX_SITES = 5
 NO_TAG = "The repository has no tag, so there is no release to compare the public API with."
 
 
@@ -68,12 +85,12 @@ _TYPE_BRACE_PREVIOUS = (":", "|", "&", ",", "?", "=>")
 def _languages(languages):
     """The languages asked for, in the order given.
 
-    Raises: ValueError when `languages` is not a non-empty list of the names `structural_search.LANGUAGES` knows.
+    Raises: ValueError when `languages` is not a non-empty list of the names `LANGUAGES` holds.
     """
-    accepted = ", ".join(structural_search.LANGUAGES)
+    accepted = ", ".join(LANGUAGES)
     if not isinstance(languages, list) or not languages:
         raise ValueError(f"languages must be a non-empty list of: {accepted}.")
-    unknown = [item for item in languages if not isinstance(item, str) or item not in structural_search.LANGUAGES]
+    unknown = [item for item in languages if not isinstance(item, str) or item not in LANGUAGES]
     if unknown:
         raise ValueError(f"languages: unknown value {unknown[0]!r}; use one or more of: {accepted}.")
     return list(dict.fromkeys(languages))
@@ -531,16 +548,23 @@ def _script_resigned(root, rel, before, after, pair):
     return {"changed": changed, **removed_callers._findings(root, rel, [(name, name) for name in changed], after, False)}
 
 
-def _by_language(languages, python, script, empty):
+def _public_method(function):
+    """Whether a C# declaration is a public method of a public type, the only kind of C# function the API holds."""
+    return bool(function.get("required")) and function.get("kind") in ("function", "method")
+
+
+def _by_language(languages, python, script, empty, csharp=None):
     """A review that sends each file to the reader of its language and gives `empty` for a file of a language not asked for."""
-    extensions = {language: structural_search.LANGUAGES[language] for language in languages}
-    scripts = tuple(ext for language in languages if language != "python" for ext in extensions[language])
+    extensions = {language: LANGUAGES[language] for language in languages}
+    scripts = tuple(ext for language in languages if language in SCRIPT_LANGUAGES for ext in extensions[language])
 
     def review(root, rel, before, after):
         if "python" in extensions and rel.endswith(extensions["python"]):
             return python(root, rel, before, after)
         if rel.endswith(scripts):
             return script(root, rel, before, after)
+        if "csharp" in extensions and rel.endswith(extensions["csharp"]):
+            return csharp(root, rel, before, after)
         return empty
     return review
 
@@ -567,7 +591,7 @@ def _rows(answers, key):
 def _of_languages(changes, languages):
     """`changes` with only the changed code files whose extension belongs to one of `languages`: the test and other
     files are never reviewed, so they must not use up the cap on the files read."""
-    suffixes = tuple(ext for language in languages for ext in structural_search.LANGUAGES[language])
+    suffixes = tuple(ext for language in languages for ext in LANGUAGES[language])
     return {**changes, "changed": {"code": [rel for rel in changes["changed"]["code"] if rel.endswith(suffixes)],
                                    "tests": [], "other": []}}
 
@@ -588,9 +612,11 @@ def _read(root, base, view_id, languages=None):
     if languages:
         pair = functools.lru_cache(maxsize=None)(lambda rel, before, after: _script_pair(root, base, rel, before, after, unread))
         review = _by_language(languages, review, functools.partial(_script_removed, pair=pair),
-                              {"removed": [], "findings": [], "note": ""})
+                              {"removed": [], "findings": [], "note": ""},
+                              functools.partial(removed_callers.review, visible=_public_method))
         signature_review = _by_language(languages, signature_review, functools.partial(_script_resigned, pair=pair),
-                                        {"changed": [], "findings": [], "note": ""})
+                                        {"changed": [], "findings": [], "note": ""},
+                                        functools.partial(removed_callers.signature_review, visible=_public_method))
     removed, problem = pr_impact._reviewed(root, versions, changed_code, _tagged(review), "removed", "removed functions")
     resigned, resigned_problem = pr_impact._reviewed(root, versions, changed_code, _tagged(signature_review), "changed",
                                                      "functions with a changed signature")
@@ -604,29 +630,88 @@ def _read(root, base, view_id, languages=None):
     return removed, resigned, notes
 
 
-def report(root, view_id=None, limit=DEFAULT_LIMIT, languages=None):
+def _skipped(project, root, reason):
+    return {"project": project.get("name") or root if project else root, "root": root, "callers": [], "skipped": reason}
+
+
+def _calls_in(project, root, rows):
+    """The row of one other project: the calls by name there to the broken functions of `rows` ([(row, "removed" or
+    "resigned")]), or why the project was not read."""
+    if project is None:
+        return _skipped(None, root, "not a registered project; register it to read its code graph.")
+    junk = project_admission.junk_reason(project)
+    if junk:
+        return _skipped(project, root, f"this registered folder is not a usable project: {junk}.")
+    info = indexer.info(root)
+    if info.get("error"):
+        return _skipped(project, root, f"its index cannot be read ({info['error']}).")
+    if not info.get("chunks"):
+        return _skipped(project, root, "it has no index yet; index it (project_manage action=index) to read its calls.")
+    try:
+        data = code_graph.build_current(root, None, shared=True)
+    except (ValueError, RuntimeError) as exc:
+        return _skipped(project, root, f"its code graph could not be read: {exc}")
+    callers = []
+    for row, kind in rows:
+        sites = sorted(removed_callers.calls_by_name(data, row["name"], posixpath.splitext(posixpath.basename(row["path"]))[0]))
+        if sites:
+            callers.append({"name": row["name"], "path": row["path"], "kind": kind,
+                            "sites": [{"path": path, "line": line} for path, line in sites[:MAX_SITES]], "total": len(sites)})
+    note = removed_callers._note(data)
+    return {**_skipped(project, root, None), "callers": callers, **({"note": note} if note else {})}
+
+
+def _other_projects(root, projects, gone, signed):
+    """`other_projects`: for each registered project but the one at `root`, the calls by name to the broken functions."""
+    own = project_identity.canonical_root(root)
+    rows = [(row, "removed") for row in gone] + [(row, "resigned") for row in signed]
+    if not rows:
+        return {"projects": [], "counts": {"projects": 0, "skipped": 0, "callers": 0},
+                "note": "No function was removed or re-signed, so no other project was read."}
+    found = [_calls_in(project, project["root"] if project else path, rows)
+             for project, path in cross_project_search.targets(projects)
+             if project_identity.canonical_root(project["root"] if project else path) != own]
+    read = [row for row in found if row["skipped"] is None]
+    return {"projects": found, "counts": {"projects": len(read), "skipped": len(found) - len(read),
+                                          "callers": sum(item["total"] for row in read for item in row["callers"])}}
+
+
+def report(root, view_id=None, limit=DEFAULT_LIMIT, languages=None, projects=None):
     """The public functions removed or re-signed since the latest tag, with their callers outside the defining file.
 
     Parameters: root (str) project folder; view_id (str or None) index view; limit (int) rows in each list; languages (list
-    of str or None) `python`, `javascript` and `typescript`: read only the files of those languages, the script ones by
-    their exported functions; None keeps the answer that reads every changed code file as it is and adds no key.
+    of str or None) `python`, `javascript`, `typescript` and `csharp`: read only the files of those languages, the script
+    ones by their exported functions and the C# ones by their public methods; None keeps the answer that reads every changed code file as it is and adds no key.
     Returns: dict {"tag": str or None (None when the repository has no tag; both lists are then empty), "removed":
     [{"name", "path", "callers": [{"path", "line"}] (up to 5), "total": int, "also_defined_in": [paths]}], "resigned": same
     rows for the functions with another signature, "counts": {"removed", "resigned", "callers"} (whole totals, before
     `limit`), "note": str (what the graph cut, what was not compared, or that there is no tag; "" otherwise), "rule": str,
-    and "languages": the list asked for, only when `languages` was given}.
-    Raises: ValueError when the folder is not a git repository or `languages` is not a non-empty list of known names;
+    "languages": the list asked for, only when `languages` was given, and "other_projects", only when `projects` was
+    given: {"projects": [{"project", "root", "callers": [{"name", "path", "kind", "sites": [{"path", "line"}] (up to 5),
+    "total"}], "skipped": why the project was not read or None, "note" when its graph was cut}], "counts": {"projects"
+    read, "skipped", "callers"}, "note" when nothing was read}}.
+    Raises: ValueError when the folder is not a git repository, `languages` is not a non-empty list of known names or
+    `projects` is not "all" or a non-empty list of folders;
     RuntimeError when the code graph or the script analyzer cannot be read.
     """
     asked = _languages(languages) if languages is not None else None
-    rule = RULE if asked is None or asked == ["python"] else f"{RULE} {SCRIPT_RULE}"
+    if projects is not None:
+        cross_project_search.validate(projects)
+    rule = RULE if asked is None else " ".join([RULE, *(text for names, text in ((SCRIPT_LANGUAGES, SCRIPT_RULE),
+                                                                                  (("csharp",), CSHARP_RULE))
+                                                        if any(name in asked for name in names))])
     extra = {} if asked is None else {"languages": asked}
+    if projects is not None:
+        rule = f"{rule} {CROSS_RULE}"
     tag = _latest_tag(root)
     if tag is None:
+        none = {} if projects is None else {"other_projects": {
+            "projects": [], "counts": {"projects": 0, "skipped": 0, "callers": 0}, "note": NO_TAG + " No other project was read."}}
         return {"tag": None, "removed": [], "resigned": [], "counts": {"removed": 0, "resigned": 0, "callers": 0},
-                "note": NO_TAG, "rule": rule, **extra}
+                "note": NO_TAG, "rule": rule, **extra, **none}
     removed, resigned, notes = _read(root, tag, view_id, asked)
     gone, signed = _rows(removed, "removed"), _rows(resigned, "changed")
+    crossed = {} if projects is None else {"other_projects": _other_projects(root, projects, gone, signed)}
     return {"tag": tag, "removed": gone[:limit], "resigned": signed[:limit],
             "counts": {"removed": len(gone), "resigned": len(signed), "callers": sum(row["total"] for row in gone + signed)},
-            "note": " ".join(notes), "rule": rule, **extra}
+            "note": " ".join(notes), "rule": rule, **extra, **crossed}

@@ -26,23 +26,28 @@ def _short(name):
     return name.rpartition(".")[2]
 
 
-def _gone(rel, before, after):
-    """Functions of `before` whose last name segment the functions of `after` no longer carry: {short name: qualified name}."""
-    kept = {_short(function["name"]) for function in doc_check.functions(rel, after)}
+def _gone(rel, before, after, visible=None):
+    """Functions of `before` whose last name segment the functions of `after` no longer carry: {short name: qualified name}.
+    With `visible` (a test of a `doc_check.functions` entry) only the entries it accepts count, in both texts."""
+    kept = {_short(function["name"]) for function in doc_check.functions(rel, after) if not visible or visible(function)}
     old = {}
     for function in doc_check.functions(rel, before):
         short = _short(function["name"])
+        if visible and not visible(function):
+            continue
         if short not in kept and not (short.startswith("__") and short.endswith("__")):
             old.setdefault(short, function["name"])
     return old
 
 
-def _resigned(rel, before, after):
+def _resigned(rel, before, after, visible=None):
     """Qualified names of the functions both texts define once whose signature differs; a name a text defines more than once
-    (overloads) is not compared."""
+    (overloads) is not compared. With `visible`, as `_gone`."""
     def hashes(text):
         found = {}
         for function in doc_check.functions(rel, text):
+            if visible and not visible(function):
+                continue
             found.setdefault(function["name"], []).append(doc_scope.signature_hash(function["signature"]))
         return found
     old, new = hashes(before), hashes(after)
@@ -58,6 +63,14 @@ def _names(expression, short, stem, method):
     return bool(parts) and parts[-1] == short and (len(parts) == 1 or method or parts[-2] == stem)
 
 
+def calls_by_name(data, name, stem, exclude=None):
+    """The (path, line) pairs of the calls the graph left unresolved whose expression can mean the function `name` of a file
+    named `stem`, outside the file `exclude`."""
+    short, method = _short(name), "." in name
+    return {(call["path"], call["line"]) for call in data.get("unresolved") or []
+            if call["path"] != exclude and _names(call["expression"], short, stem, method)}
+
+
 def _sites(root, data, rel, name, short, after, removed=True):
     """The (path, line) pairs that reference one function, from the graph; for a removed function also the imports of its
     name and the calls left in the edited file (`after`)."""
@@ -68,8 +81,7 @@ def _sites(root, data, rel, name, short, after, removed=True):
         sites.update((site["path"], site["line"]) for site in found["callers"] if site["path"] != rel)
     except ValueError:
         pass
-    sites.update((call["path"], call["line"]) for call in data.get("unresolved") or []
-                 if call["path"] != rel and _names(call["expression"], short, stem, method))
+    sites.update(calls_by_name(data, name, stem, rel))
     if not removed:
         return sorted(sites)
     sites.update((dep["source"], dep["line"]) for dep in data.get("dependencies") or []
@@ -93,17 +105,18 @@ def _note(data):
     return " ".join(parts)
 
 
-def review(root, rel, before, after):
+def review(root, rel, before, after, visible=None):
     """The callers that still reference the functions an edit removed or renamed in one file.
 
     Parameters: root (str) project folder; rel (str) project-relative path of the edited file; before (str or None) text
-    before the edit; after (str) text after it.
+    before the edit; after (str) text after it; visible (callable or None) a test of a `doc_check.functions` entry: when
+    given, only the functions it accepts are compared, so a function that stopped being visible counts as removed.
     Returns: dict {"removed": [qualified names], "findings": [{"name", "path", "callers": [{"path", "line"}] (up to
     MAX_CALLERS), "total", "also_defined_in": [paths]}], "note": str}; `note` says what the graph cut, "" when it cut
     nothing. The graph is read only when a function is gone; findings hold the removed functions something still calls.
     Raises: RuntimeError when the graph cannot be built, ValueError when the project has no index.
     """
-    gone = _gone(rel, before, after) if before and doc_check.supported(rel) else {}
+    gone = _gone(rel, before, after, visible) if before and doc_check.supported(rel) else {}
     if not gone:
         return {"removed": [], "findings": [], "note": ""}
     return {"removed": list(gone.values()), **_findings(root, rel, list(gone.items()), after, True)}
@@ -124,7 +137,7 @@ def _findings(root, rel, functions, after, removed):
     return {"findings": findings, "note": _note(data)}
 
 
-def signature_review(root, rel, before, after):
+def signature_review(root, rel, before, after, visible=None):
     """The callers in other files of the functions an edit left with another signature (parameters, order, defaults, return
     annotation) in one file.
 
@@ -133,7 +146,7 @@ def signature_review(root, rel, before, after):
     `rel`. The graph is read only when a signature changed.
     Raises: RuntimeError when the graph cannot be built, ValueError when the project has no index.
     """
-    changed = _resigned(rel, before, after) if before and doc_check.supported(rel) else []
+    changed = _resigned(rel, before, after, visible) if before and doc_check.supported(rel) else []
     if not changed:
         return {"changed": [], "findings": [], "note": ""}
     return {"changed": changed, **_findings(root, rel, [(_short(name), name) for name in changed], after, False)}

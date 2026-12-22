@@ -175,9 +175,26 @@ def _public_touched(root, base):
     return found, max(len(paths) - MAX_DOC_FILES, 0)
 
 
+def _changed_paths(root, base):
+    """The project-relative paths the range changes."""
+    return set(affected_tests._changes(root, base))
+
+
+def _changelog_lines(root, base, functions):
+    """The line telling that the range changes public functions and not CHANGELOG.md, empty when the project has none or the
+    range edits it."""
+    if not os.path.isfile(os.path.join(root, "CHANGELOG.md")) or "CHANGELOG.md" in _changed_paths(root, base):
+        return []
+    labels = sorted({f"{item['path']}::{item['name']}" for item in functions})
+    listed = ", ".join(labels[:MAX_LISTED]) + (f" and {len(labels) - MAX_LISTED} more" if len(labels) > MAX_LISTED else "")
+    return [f"The range changes {len(labels)} public function(s) but not CHANGELOG.md: {listed}. Add an entry if a user can see "
+            "the change."]
+
+
 def _docs_lines(root, base):
     """The documentation section of a pushed range (the `docs=true` option of the hook): the public functions the range
-    adds or edits that have no docstring or whose technical entry under docs/scope has no Feature line or does not exist.
+    adds or edits that have no docstring or whose technical entry under docs/scope has no Feature line or does not exist,
+    and the changelog line when the range leaves CHANGELOG.md alone.
     A section with nothing to say is left out; a check that could not run is said."""
     try:
         functions, left = _public_touched(root, base)
@@ -204,9 +221,12 @@ def _docs_lines(root, base):
         if left:
             lines.append(f"{left} changed code file(s) were not read for documentation: the check reads the first "
                          f"{MAX_DOC_FILES}.")
-        return lines
     except Exception as exc:
         return [f"The documentation check failed: {type(exc).__name__}: {exc}"]
+    try:
+        return lines + _changelog_lines(root, base, functions)
+    except Exception as exc:
+        return lines + [f"The changelog check failed: {type(exc).__name__}: {exc}"]
 
 
 def _range_lines(root, remote, pushed, docs=False, links=False):

@@ -490,7 +490,10 @@ TOOLS = [
                 "project_root": {"type": "string"}, "project_id": {"type": "string"},
                 "job_id": {"type": "string"}, "watch": {"type": "boolean"},
                 "manual": {"type": "boolean"}, "force_scope": {"type": "boolean"},
-                "languages": {"type": "array", "items": {"type": "string", "enum": ["python", "javascript", "typescript"]}, "description": "api_breaks: read only the files of these languages, JavaScript and TypeScript by their exported functions (export function, export const f = (...) =>, export default function); an unknown value is refused; absent, the answer is the one without a language choice"},
+                "languages": {"type": "array", "items": {"type": "string", "enum": ["python", "javascript", "typescript", "csharp"]}, "description": "api_breaks: read only the files of these languages, JavaScript and TypeScript by their exported functions (export function, export const f = (...) =>, export default function) and C# by the public methods of public types; an unknown value is refused; absent, the answer is the one without a language choice"},
+                "projects": {"anyOf": [{"type": "string", "enum": [cross_project_search.ALL]},
+                                       {"type": "array", "minItems": 1, "items": {"type": "string"}}],
+                             "description": "api_breaks: also list, under other_projects, the calls by name in the other registered projects (\"all\") or in the folders listed to the functions that were removed or re-signed; a project without an index is named with the reason and not indexed; absent, the answer has no other_projects"},
                 "include": {"type": "array", "items": {"type": "string"}},
                 "exclude": {"type": "array", "items": {"type": "string"}},
                 "user_exclude": {"type": "array", "items": {"type": "string"}},
@@ -3081,9 +3084,8 @@ def _project_action(arguments):
         if action=='api_breaks':
             import api_breaks
             limit=_parse_bounded_int(arguments.get('limit'),default=30,min_v=1,max_v=200,field_name='limit')
-            if arguments.get('languages') is None:
-                return api_breaks.report(project['root'],arguments.get('view_id'),limit)
-            return api_breaks.report(project['root'],arguments.get('view_id'),limit,languages=arguments['languages'])
+            optional={key:arguments[key] for key in ('languages','projects') if arguments.get(key) is not None}
+            return api_breaks.report(project['root'],arguments.get('view_id'),limit,**optional)
         if action=='entry_points':
             import entry_points
             limit=_parse_bounded_int(arguments.get('limit'),default=50,min_v=1,max_v=200,field_name='limit')
@@ -6059,6 +6061,9 @@ def _remove_registry():
 
 
 class _ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """The daemon's HTTP server. `request_queue_size` is the listen backlog: the stdlib default of 5 makes Windows drop
+    the connections of a burst (17 hooks launched together) and each client retransmits its SYN after 1 s."""
+    request_queue_size = 128
     # allow_reuse_address=True (default) deixa um segundo processo dar bind na
     # mesma porta no Windows mesmo com o primeiro ainda em LISTEN — os dois
     # respondem requisições de forma não-determinística, sem erro visível.

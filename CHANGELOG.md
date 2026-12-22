@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.98 - beta
+
+- The daemon accepts a burst of connections at once: its listen backlog is 128 instead of 5, so 17 or more hooks launched together (ten background agents) no longer wait about 2 seconds for a retransmitted connection, and 40 simultaneous connections with the daemon busy all connect. Test: `tests/test_daemon_listen_backlog.py`.
+- `pr_impact` lists the `TODO`, `FIXME` and `HACK` comments the diff adds under `Markers the diff adds (TODO, FIXME, HACK)` (data key `new_markers`), shown only when there is one and read from comments only; a Python file that does not tokenize, and a PowerShell file, are named under `Not checked`.
+- `project_manage action=api_breaks languages=["csharp"]` reads the public and protected methods of the public types of C# files (overrides, internal and private members left out; a method made private counts as removed) and lists the ones removed or re-signed since the latest tag with their callers; without `csharp` in `languages` the answer is the one it was.
+- `project_manage action=api_breaks projects="all"` (or a list of folders) adds `other_projects`: the calls by name, in the other registered projects, to the functions that were removed or re-signed; a project that cannot be read is named with the reason and is never indexed by the call; without `projects` the answer is unchanged.
+- The pre-push review with `docs=true` also names the public functions a range changes when the project has a `CHANGELOG.md` and the range does not edit it; the hook installed without the option prints what it printed.
+
 ## 0.9.97 - beta
 
 - The Smart Tool hook now behaves the same when a session reaches Smart Tool through the mcp-gateway: a call named `mcp__mcp-gateway__smart-tool__<tool>` is routed, logged and answered like `mcp__smart-tool__<tool>`, the subagent and permission checks accept the gateway names, the texts that send the model to a Smart Tool tool name both forms, and the hook entry the installer writes matches the four tools under both names.

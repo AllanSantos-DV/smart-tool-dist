@@ -8,7 +8,8 @@ the diff removed or renamed and the callers of those whose signature changed (re
 edit hook would have added to the whole diff (hook_decision), the unsafe calls the diff adds, the touched functions whose complexity grew and
 the call chain that reaches each touched function from an entry point (diff_sections), which only a caller that asks for
 it gets because it builds the whole documentation model, and the tests the diff adds that assert nothing, the tests it deletes and
-the environment variables it starts reading that no doc names (tests_section, env_section).
+the environment variables it starts reading that no doc names (tests_section, env_section) and the TODO, FIXME and HACK
+markers it adds (markers_section).
 Nothing is published: the agent pastes the report where it belongs.
 """
 import os
@@ -29,6 +30,7 @@ import dossier
 import duplicates_section
 import env_section
 import hook_decision
+import markers_section
 import new_links_section
 import removed_callers
 import tests_section
@@ -376,7 +378,7 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
     run may use together: a check not started by then is left out and named in `cut` and in the last section, and the
     changed files not yet read by then are counted there; every changed file is read otherwise.
     Returns: dict with 'markdown' and the data behind it (touched, tests, stale_anchors, commands, run_all, and the sections
-    duplicates, doc_refs, dependencies, new_links, risky_calls, complexity_growth, assertless_tests, deleted_tests, new_env_reads and reached, which is empty unless
+    duplicates, doc_refs, dependencies, new_links, risky_calls, complexity_growth, assertless_tests, deleted_tests, new_env_reads, new_markers and reached, which is empty unless
     `reach`, and cut, the names of the checks the time limit left out).
     Raises: ValueError when `links` or `reach` is not a boolean or `budget_seconds` is not a number above 0.
     """
@@ -440,6 +442,8 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
                          tests_section._section(problem=budget.problem))
     env_reads = budget.ran("environment variables the diff starts reading", lambda: env_section.review(root, versions),
                            env_section._section(problem=budget.problem))
+    new_markers = budget.ran("markers the diff adds", lambda: markers_section.review(versions),
+                             markers_section._section(problem=budget.problem))
     chains = diff_sections.reached(root, view_id, touched if reach else [])
     lines = [f"## Impact of the change against `{base}`", "",
              f"{changes['counts']['changed_files']} changed file(s), {len(changes['touched_functions'])} touched "
@@ -523,6 +527,8 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
                              "checked is still tested.", unread_note)
     lines += _advisory_lines("Environment variables the diff starts reading that no doc names", env_reads, env_section.describe,
                              limit, f"Advisory: {env_section.NOTE}")
+    lines += _advisory_lines("Markers the diff adds (TODO, FIXME, HACK)", new_markers, markers_section.describe, limit,
+                             f"Advisory: {markers_section.NOTE}")
     lines += _advisory_lines("How it is reached", chains, diff_sections.describe_reached, limit,
                              "Advisory: one shortest static chain from an entry point; other chains may exist.",
                              [chains["note"]] if chains["note"] and chains["findings"] else ())
@@ -553,7 +559,7 @@ def report(root, base="HEAD", limit=30, view_id=None, links=False, reach=False, 
             "edit_checks": notes or notes_problem, "duplicates": duplicated,
             "doc_refs": stale_refs, "dependencies": dependencies, "new_links": new_links, "risky_calls": risky,
             "complexity_growth": complex_growth, "assertless_tests": hollow, "deleted_tests": dropped,
-            "new_env_reads": env_reads, "reached": chains,
+            "new_env_reads": env_reads, "new_markers": new_markers, "reached": chains,
             "removed_callers": [item for answer in removed for item in answer["findings"]],
             "signature_callers": [item for answer in resigned for item in answer["findings"]],
             "stale_anchors": stale, "stale_note": stale_note, "tests": tests_to_run,

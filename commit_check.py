@@ -29,7 +29,7 @@ PUSH_HOOK_NAME = "pre-push"
 PUSH_HOOK_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pre_push.py")
 PUSH_DOCS_FLAG = "--docs"
 PUSH_DOCS_NOTE = (" With docs=true it also lists the public functions of the pushed range that lack a docstring or the "
-                  "Feature line.")
+                  "Feature line, and says when the range changes them and leaves CHANGELOG.md alone.")
 PUSH_LINKS_FLAG = "--links"
 PUSH_LINKS_NOTE = (" With links=true it also reads the external links the pushed range adds, at most 10 per range, over "
                    "the network, and lists the ones that look dead.")

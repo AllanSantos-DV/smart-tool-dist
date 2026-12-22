@@ -28,7 +28,7 @@ def validate(projects):
     raise ValueError('projects must be "all" (every registered project) or a non-empty list of project folders.')
 
 
-def _targets(projects):
+def targets(projects):
     """`[(registered project or None, path asked)]` for `projects`, each registered project once, in order. A folder
     inside a registered project stands for that project."""
     registry = project_store.all_projects()
@@ -91,7 +91,7 @@ def expand(arguments, cfg=None):
     cfg = cfg if cfg is not None else config.load_config()
     shared = {key: value for key, value in arguments.items() if key != "projects"}
     plan = []
-    for project, path in _targets(projects):
+    for project, path in targets(projects):
         if project is None:
             plan.append({"label": _label(None, path), "arguments": None,
                          "skipped": "not a registered project; search it alone (its project_root) to register it."})
