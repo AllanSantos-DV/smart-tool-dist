@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.99 - beta
+
+- The product page now serves `sitemap.xml` and `robots.txt` (both answered 404): the sitemap lists the page's canonical URL and `robots.txt` names it. Search engines read `robots.txt` only at a host root, so the sitemap is what they find when it is submitted (Search Console, Bing Webmaster) or linked. The Pages publish step refuses a site that lacks either file, whose sitemap is not valid XML listing the canonical URL, or whose `robots.txt` has no `Sitemap:` line for it.
+
 ## 0.9.98 - beta
 
 - The daemon accepts a burst of connections at once: its listen backlog is 128 instead of 5, so 17 or more hooks launched together (ten background agents) no longer wait about 2 seconds for a retransmitted connection, and 40 simultaneous connections with the daemon busy all connect. Test: `tests/test_daemon_listen_backlog.py`.
