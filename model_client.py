@@ -1,5 +1,6 @@
 """Smart Tool model client: talks to the configured model gateway through its adapter."""
 import contextvars
+import http.client
 import io
 import json
 import threading
@@ -14,6 +15,7 @@ import model_health
 
 OFFLINE = contextvars.ContextVar("model_offline", default=None)
 _NO_TEMPERATURE = set()
+_NO_REASONING = set()
 _no_temperature_lock = threading.Lock()
 
 
@@ -49,27 +51,47 @@ def fetch(path, token, method="GET", body=None, timeout=15):
 
 def _fetch(path, _token, method="GET", body=None, timeout=15):
     """Routes are named /v1/...; the adapter knows where its API starts. Some models (a Claude on Bedrock, the GPT-5
-    family) reject `temperature` with HTTP 400; the request is repeated once without it and the model is remembered, so
-    any model of the gateway works with the same call. A second refusal propagates."""
+    family) reject `temperature` with HTTP 400, and some reject function tools combined with a default
+    `reasoning_effort`; the request is repeated once per refused parameter (without the temperature, with the effort
+    set to `none`) and the model is remembered, so any model of the gateway works with the same call. A refusal about
+    anything else propagates with its body readable."""
     if not path.startswith("/v1/"):
         raise ValueError("Only /v1/ routes are accepted by this client.")
     route = path[len("/v1/"):]
     model = body.get("model") if isinstance(body, dict) else None
     if isinstance(body, dict) and "temperature" in body and model in _NO_TEMPERATURE:
         body = {key: value for key, value in body.items() if key != "temperature"}
+    if isinstance(body, dict) and "tools" in body and "reasoning_effort" not in body and model in _NO_REASONING:
+        body = {**body, "reasoning_effort": "none"}
+    while True:
+        try:
+            return gateway.request(route, body=body, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            body = _adjusted_after_refusal(exc, body, model)
+            if body is None:
+                raise
+
+
+def _adjusted_after_refusal(exc, body, model):
+    """The request without the parameter an HTTP 400 names, remembering the model; None when the refusal is about
+    anything else. The body of the refusal stays readable on `exc`."""
+    if exc.code != 400 or not isinstance(body, dict):
+        return None
     try:
-        return gateway.request(route, body=body, timeout=timeout)
-    except urllib.error.HTTPError as exc:
-        if exc.code != 400 or not isinstance(body, dict) or "temperature" not in body:
-            raise
         detail = exc.read()
-        if b"temperature" not in detail.lower():
-            exc.read = io.BytesIO(detail).read
-            raise
-    with _no_temperature_lock:
-        _NO_TEMPERATURE.add(model)
-    return gateway.request(route, body={key: value for key, value in body.items() if key != "temperature"},
-                           timeout=timeout)
+    except (OSError, http.client.HTTPException):
+        return None
+    exc.read = io.BytesIO(detail).read
+    text = detail.lower()
+    if "temperature" in body and b"temperature" in text:
+        with _no_temperature_lock:
+            _NO_TEMPERATURE.add(model)
+        return {key: value for key, value in body.items() if key != "temperature"}
+    if "tools" in body and "reasoning_effort" not in body and b"reasoning_effort" in text:
+        with _no_temperature_lock:
+            _NO_REASONING.add(model)
+        return {**body, "reasoning_effort": "none"}
+    return None
 
 
 def _strict_schema(schema, unsupported):

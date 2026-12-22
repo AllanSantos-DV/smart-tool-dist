@@ -37,6 +37,7 @@ NOTICE_INTERVAL_S = 600
 NOTICE_RETRY_S = 15
 UPDATE_RETRY_S = 300
 NOTICE_UNREACHABLE_LOG_S = 600
+UPDATE_UNREACHABLE_LOG_S = 600
 BALLOON_TEXT_MAX = 255
 BALLOON_TITLE_MAX = 63
 LOG_PATH = os.path.join(paths.DATA_DIR, "tray.log")
@@ -277,6 +278,18 @@ def _announce_start(icon):
                 "24 h, or now from this menu.", [log], tag="update-failed", target=failed, version=version.VERSION)
 
 
+def _log_update_unreachable(since, exc):
+    """Counts one more failed npm check that started at `since` (monotonic; None for the first) and, once the failures
+    have lasted UPDATE_UNREACHABLE_LOG_S, writes one `tray.log` line each time the error text changes: a network that is
+    still coming up after boot stays silent, a blocked host does not. Returns the start of the run of failures."""
+    since = time.monotonic() if since is None else since
+    text = f"{type(exc).__name__}: {exc}"
+    if time.monotonic() - since >= UPDATE_UNREACHABLE_LOG_S and text != _state.get("update_error"):
+        _state["update_error"] = text
+        _log(f"update check: npm has not answered for {UPDATE_UNREACHABLE_LOG_S // 60} min: {text}")
+    return since
+
+
 def _update_loop(icon):
     """Checks npm at start and every 24 h (every 5 min while npm cannot be reached, as when the network is not up yet right
     after boot; nothing is shown for that). A newer version is installed right away when automatic updates are on (once
@@ -285,14 +298,18 @@ def _update_loop(icon):
         _announce_start(icon)
     except Exception as exc:
         _notify(icon, "Could not read the update state: {error}", error=exc)
+    unreachable_since = None
     while True:
         unreachable = False
         try:
             latest = update_check.newer_version()
-        except Exception:
+        except Exception as exc:
             latest = None
             unreachable = True
+            unreachable_since = _log_update_unreachable(unreachable_since, exc)
         else:
+            unreachable_since = None
+            _state.pop("update_error", None)
             try:
                 update_check.record_check(latest)
             except Exception as exc:

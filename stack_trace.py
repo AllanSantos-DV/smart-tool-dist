@@ -1,4 +1,4 @@
-"""A pasted Python, Node or Java traceback read against the code graph: for each frame inside the project, the function
+"""A pasted Python, Node, Java or Go traceback read against the code graph: for each frame inside the project, the function
 whose lines hold the frame line, its direct callers and the tests that reach it.
 
 Absolute frame paths are made project-relative by stripping the project folder; frames outside it are counted and
@@ -28,6 +28,7 @@ HISTORY_NOTE = ("last_commit is the newest commit that changed the function's ow
 _PYTHON = re.compile(r'^\s*File "(?P<path>.+)", line (?P<line>\d+)(?:, in (?P<name>.+?))?\s*$')
 _NODE = re.compile(r"^\s*at\s+(?:async\s+)?(?:(?P<name>[^()]+?)\s+\()?(?P<path>.+?):(?P<line>\d+):\d+\)?\s*$")
 _JAVA = re.compile(r"^\s*at\s+(?:[\w.$-]+/)*(?P<cls>[\w.$]+)\.(?P<name>[\w$<>]+)\((?P<file>[\w$-]+\.java):(?P<line>\d+)\)\s*$")
+_GO = re.compile(r"^\s+(?P<path>\S.*\.go):(?P<line>\d+)(?:\s+\+0x[0-9a-fA-F]+)?\s*$")
 _DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 _FILE_URL = re.compile(r"^file:///?(?=[A-Za-z]:)|^file://", re.I)
 
@@ -35,14 +36,19 @@ _FILE_URL = re.compile(r"^file:///?(?=[A-Za-z]:)|^file://", re.I)
 def _frames(text):
     """The stack frames of a text in order, each {"language", "path", "line", "name"} (Java adds "package", "file")."""
     frames = []
+    previous = ""
     for row in text.splitlines():
-        if match := _PYTHON.match(row):
+        if match := _GO.match(row):
+            frames.append({"language": "go", "path": match["path"], "line": int(match["line"]),
+                           "name": re.sub(r"\([^()]*\)$", "", previous.strip()) or None})
+        elif match := _PYTHON.match(row):
             frames.append({"language": "python", "path": match["path"], "line": int(match["line"]), "name": match["name"]})
         elif match := _JAVA.match(row):
             frames.append({"language": "java", "path": None, "line": int(match["line"]), "name": match["name"],
                            "package": match["cls"].rpartition(".")[0], "file": match["file"]})
         elif match := _NODE.match(row):
             frames.append({"language": "node", "path": match["path"], "line": int(match["line"]), "name": match["name"]})
+        previous = row
     return frames
 
 
@@ -96,7 +102,7 @@ def _last_commit(root, view_id, row):
 def report(root, text, view_id=None, limit=DEFAULT_LIMIT, history=False):
     """What each project frame of a traceback is, who calls it and which tests reach it.
 
-    Parameters: root (str) project folder; text (str) the pasted Python, Node or Java traceback; view_id (str or None)
+    Parameters: root (str) project folder; text (str) the pasted Python, Node, Java or Go traceback; view_id (str or None)
     index view; limit (int) callers and tests listed per frame; history (bool) also give each frame in a function the
     latest commit that changed that function's own lines, through `symbol_history`.
     Returns: dict {"frames": [{"frame": {"language", "path" (project-relative), "line", "name" (as the trace prints it)},
@@ -115,8 +121,8 @@ def report(root, text, view_id=None, limit=DEFAULT_LIMIT, history=False):
         raise ValueError("Pass text: the traceback to read.")
     parsed = _frames(text)
     if not parsed:
-        raise ValueError("No Python, Node or Java stack frame found in text: expected lines like 'File \"x.py\", line 3, "
-                         "in f', 'at f (x.js:3:5)' or 'at pkg.Class.method(Class.java:3)'.")
+        raise ValueError("No Python, Node, Java or Go stack frame found in text: expected lines like 'File \"x.py\", line 3, "
+                         "in f', 'at f (x.js:3:5)', 'at pkg.Class.method(Class.java:3)' or a tab, a .go path and 'line'.")
     data = code_graph.build_current(root, view_id, shared=True)
     if not data.get("symbols"):
         raise ValueError(f"The code graph of {root} is empty: index the project first (project_manage action=index).")

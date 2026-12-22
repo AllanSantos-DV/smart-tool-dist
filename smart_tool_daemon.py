@@ -16,6 +16,7 @@ import itertools
 import datetime
 import email.utils
 import hashlib
+import io
 import json
 import math
 import os
@@ -477,7 +478,7 @@ TOOLS = [
                 "transitive": {"type": "boolean", "default": False, "description": "deps: check every package a lockfile pins (package-lock.json, poetry.lock, uv.lock, Cargo.lock, go.sum), the transitive ones too, instead of the declared dependencies"},
                 "body": {"type": "boolean", "default": False, "description": "find_symbols: also return the text of each definition found (at most 120 lines each), so one call replaces the range and a second read"},
                 "min_complexity": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 10, "description": "complexity: lowest cyclomatic complexity listed"},
-                "text": {"type": "string", "description": "stack_trace: the pasted Python, Node or Java traceback; save_research_note: the finished answer of the research, as Markdown"},
+                "text": {"type": "string", "description": "stack_trace: the pasted Python, Node, Java or Go traceback; save_research_note: the finished answer of the research, as Markdown"},
                 "topic": {"type": "string", "description": "save_research_note: what was researched; it titles the note and gives the file name (ASCII words, at most 60 characters)"},
                 "sources": {"type": "array", "minItems": 1, "maxItems": research_note.MAX_SOURCES, "description": "save_research_note: the pages the answer rests on, each an http(s) URL or an object with url, title and accessed (YYYY-MM-DD, default today)", "items": {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": False, "required": ["url"], "properties": {"url": {"type": "string"}, "title": {"type": "string"}, "accessed": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}}}]}},
                 "target": {"type": "string", "description": "call_path: the function the chain must reach (function, Class.method, class name or path::name); symbol is where it starts"},
@@ -1256,14 +1257,47 @@ def _project_error(exc):
     if isinstance(exc, ScopeNeedsAgent):
         return _sanitize_text(str(exc))[:2500]
     if isinstance(exc, urllib.error.HTTPError):
-        return f"Gateway HTTP {exc.code}. " + (
+        text = f"Gateway HTTP {exc.code}. " + (
             "Rate limit or quota reached; check the gateway key and resume after the backoff."
             if exc.code == 429 else "The call did not complete; check the phase and try resuming.")
+        detail = _refusal_detail(exc)
+        return f"{text} Gateway said: {detail}" if detail else text
     return _sanitize_text(f"{type(exc).__name__}: {exc}")[:600]
 
 
-def _agent_scope_request(root, scope, problem):
-    """Without a scope model the calling agent decides the scope through project_manage(action='scope')."""
+_REFUSAL_CHARS = 300
+_REQUEST_REFUSALS = (400, 404, 413, 422)
+_SECRET_IN_TEXT = re.compile(
+    r"(?i)\bBearer\s+\S+|eyJ[\w-]+\.[\w-]+\.[\w-]+"
+    r"|\b(?:api[_ -]?key|token|secret|password)\b(?:\s+\w+){0,2}\s*[:=]\s*\S{8,}"
+    r"|\b(?:api[_ -]?key|token|secret|password)\b\s*(?=\S*\d)\S{8,}"
+    r"|\b(?:sk|pk|key|tok|ghp|xox[a-z])[-_][A-Za-z0-9_\-]{8,}")
+_USER_PATH_IN_TEXT = re.compile(r"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\"']+|/(?:home|Users)/[^/\s\"']+")
+
+
+def _refusal_detail(exc):
+    """The message of an HTTP error body, one line, without tokens or user folders and cut to `_REFUSAL_CHARS`; the
+    body stays readable on `exc`. Empty when the body cannot be read."""
+    try:
+        raw = exc.read()
+    except Exception:
+        return ""
+    exc.read = io.BytesIO(raw).read
+    text = raw.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(text)
+        error = parsed.get("error") if isinstance(parsed, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        text = message if isinstance(message, str) and message else text
+    except ValueError:
+        pass
+    text = _USER_PATH_IN_TEXT.sub("<user folder>", _SECRET_IN_TEXT.sub("<secret>", _sanitize_text(text)))
+    return " ".join(text.split())[:_REFUSAL_CHARS]
+
+
+def _agent_scope_request(root, scope, problem, refused=False):
+    """The calling agent decides the scope through project_manage(action='scope') when no scope model is configured,
+    the gateway is unavailable (`problem`) or the scope model refused the request (`refused`, `problem` is its answer)."""
     dirs = index_scope._top_level_dirs(root)
     files = index_scope._root_level_files(root, index_scope._exclude_matcher(index_scope._ALWAYS_EXCLUDE_FILES))
     listed = []
@@ -1272,7 +1306,8 @@ def _agent_scope_request(root, scope, problem):
             break
         listed.append(name)
     shown = ", ".join(listed) + (f" (+{len(dirs) - len(listed)})" if len(listed) < len(dirs) else "")
-    reason = f"model gateway unavailable ({problem})" if problem else "no scope model configured"
+    reason = (f"the scope model refused the request ({problem})" if refused and problem
+              else f"model gateway unavailable ({problem})" if problem else "no scope model configured")
     stale = " The saved scope needs review (structure or version changed)." if scope else ""
     return (f"Project scope not set: {reason}.{stale} Set it yourself and repeat the search: "
             f"project_manage(action='scope', project_id='{project_identity.project_id(root)}', "
@@ -1323,6 +1358,14 @@ def _cold_index(root, cfg, problem):
     if indexer.info(root).get("chunks") or problem:
         return False
     return bool(index_scope.valid_scope(index_scope.load_scope(root)) or cfg.get("scope_model") or cfg.get("router_model"))
+
+
+def _scope_request_pending(root):
+    """The request for the agent to set the scope that the last index job of this folder ended with, or an empty string:
+    the cold-search answer repeats it, because the keyword results it returns while the job retries would otherwise hide
+    why the index never gets built."""
+    error = (project_store.get(project_identity.project_id(root)) or {}).get("last_error") or ""
+    return error if error.startswith("Project scope not set") else ""
 
 
 def _cold_overlay(root, queries):
@@ -1471,8 +1514,15 @@ def _prepare_project_index(arguments, job_id, cfg, token, query_vector=None, pre
         problem = _gateway_problem() if scope_model else None
         if not scope_model or problem:
             raise ScopeNeedsAgent(_agent_scope_request(root, scope, problem))
-        scope = index_scope.decide_scope(root, scope_model, force=True,
-                                        deadline=_job_deadline(job_id), cancel_check=checkpoint)
+        try:
+            scope = index_scope.decide_scope(root, scope_model, force=True,
+                                            deadline=_job_deadline(job_id), cancel_check=checkpoint)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in _REQUEST_REFUSALS:
+                raise
+            problem = f"Gateway HTTP {exc.code}: {_refusal_detail(exc) or 'the gateway sent no message'}"
+            _log(f"scope model {scope_model} refused the scope request: {problem}")
+            raise ScopeNeedsAgent(_agent_scope_request(root, scope, problem, refused=True))
     _update_job(job_id, phase="listing")
     included = index_scope.resolve_included_files(root, scope, cancel_check=checkpoint)
     if _profile_due(scope, scope_model):
@@ -1740,7 +1790,8 @@ def _perform_smart_search_isolated(arguments, job_id):
         overlay, notice = _cold_overlay(root, texts)
         search_model = None
         source = "cold"
-        warnings += [text for text in (notice, _refresh_in_background(root, {"refresh": True})) if text]
+        warnings += [text for text in (notice, _scope_request_pending(root),
+                                       _refresh_in_background(root, {"refresh": True})) if text]
     elif problem and not local_embedder.is_local(model):
         if not indexer.info(root).get("chunks"):
             raise RuntimeError(problem)

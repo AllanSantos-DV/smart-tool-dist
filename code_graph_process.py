@@ -1,5 +1,6 @@
 """Processes a program starts by a literal name: `Process.Start("tool.exe")` and `ProcessStartInfo` in C#,
-`subprocess.run([...])` and `os.system` in Python, `child_process` calls in JavaScript.
+`subprocess.run([...])` and `os.system` in Python, `child_process` calls in JavaScript, `new ProcessBuilder(...)` and
+`Runtime.getRuntime().exec(...)` in Java, `exec.Command(...)` in Go.
 
 Only a name written as a string literal is followed; a path built at run time stays unseen. A literal names a project
 file when it is a script (`.ps1`, `.py`, `.js`, `.bat`, `.cmd`, `.sh`) found by its path next to the caller, from the
@@ -14,6 +15,8 @@ SCRIPTS = (".ps1", ".psm1", ".py", ".js", ".mjs", ".cjs", ".bat", ".cmd", ".sh")
 _HEADS = {
     ".cs": re.compile(r"\b(?:Process\.Start|new\s+ProcessStartInfo|FileName\s*=|Arguments\s*=)"),
     ".py": re.compile(r"\b(?:subprocess\.(?:run|Popen|call|check_call|check_output)|os\.(?:system|startfile|popen))\s*\("),
+    ".java": re.compile(r"\b(?:new\s+ProcessBuilder|Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec)\s*\("),
+    ".go": re.compile(r"\bexec\.Command(?:Context)?\s*\("),
 }
 _JS_CALLS = r"(?:spawn|spawnSync|exec|execSync|execFile|execFileSync)\s*\("
 _CHILD_PROCESS = r"""['"](?:node:)?child_process['"]"""

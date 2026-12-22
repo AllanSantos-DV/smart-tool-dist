@@ -19,7 +19,7 @@ registered as the `playwright` server where this machine lets a browser be drive
 An optional hook routes the agent's native Grep/Glob/Read/Bash/WebSearch/WebFetch calls to these tools when they
 are cheaper, or just tells the agent what Smart Tool would do.
 
-**Status:** 0.9.100 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Status:** 0.9.101 beta. Windows only. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -95,7 +95,7 @@ gateway such as Ollama, nothing about your code leaves the machine.
 ## Install
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.100 install
+npx @allansantos-dev/smart-tool@0.9.101 install
 ```
 
 Updates install themselves, on by default: the tray checks npm when it starts (at logon) and every 24 h, and when there
@@ -459,7 +459,7 @@ Redirects) and Maintenance (Setup audit, Startup).
    `action=undocumented_env` lists the environment variables the code reads with a literal name (`os.environ`,
    `os.getenv`, `process.env`, `getenv`) that no README or `docs` file names, each with the file and line of its first
    read and whether only tests read it. Both take `limit`, read only and write nothing.
-   `action=stack_trace` reads a pasted Python, Node or Java traceback (`text`) and lists, for each frame inside the
+   `action=stack_trace` reads a pasted Python, Node, Java or Go traceback (`text`) and lists, for each frame inside the
    project, the function whose lines hold the frame line, its direct callers with the line of the call and the tests
    that reach it; absolute paths lose the project folder, frames outside the project are counted and ignored, and Java
    frames are matched by package and file name. `action=call_path` (`symbol`, `target`, `max_hops`, 6 by default) finds
@@ -831,7 +831,7 @@ fails to load is listed in the setup screen with its error and does not affect t
 ## Uninstall
 
 ```powershell
-npx @allansantos-dev/smart-tool@0.9.100 uninstall [--target DIR] [--keep-data]
+npx @allansantos-dev/smart-tool@0.9.101 uninstall [--target DIR] [--keep-data]
 ```
 
 It asks nothing and opens no window. It stops the tray and the daemon, removes the logon task, the hook entries of Smart

@@ -11,7 +11,7 @@ import project_scan
 import rename_preview
 
 DEFAULT_LIMIT = 30
-NOTE = ("Reads with a literal name in Python, JavaScript/TypeScript, Go and Java files: a name built at run time or read "
+NOTE = ("Reads with a literal name in Python, JavaScript/TypeScript, Go, Java and C# files: a name built at run time or read "
         "through a variable is not seen, and a line that only sets or deletes a variable is not a read. A variable counts as "
         "documented when the git-tracked README or `docs` text (the generated docs/scope is left out) writes its name as a "
         "whole word with the same case; `path` and `line` are the first code read, or the first test read when only tests "
@@ -19,7 +19,7 @@ NOTE = ("Reads with a literal name in Python, JavaScript/TypeScript, Go and Java
 
 _NAME = r"[A-Za-z_]\w*"
 _NOT_WRITE = r"(?!\s*[-+*/|&^%]?=(?!=))"
-_GETENV = re.compile(rf"(?<![\w.])(?:(?:os|System)\.)?(?:[gG]etenv|LookupEnv)\s*\(\s*['\"]({_NAME})['\"]")
+_GETENV = re.compile(rf"(?<![\w.])(?:(?:os|System)\.)?(?:[gG]etenv|LookupEnv|Environment\.GetEnvironmentVariable)\s*\(\s*['\"]({_NAME})['\"]")
 _PYTHON_IMPORT = re.compile(r"^\s*from\s+os\s+import\s+[^\n]*\benviron\b", re.M)
 _NODE = (re.compile(rf"process\.env\.({_NAME})\b{_NOT_WRITE}"),
          re.compile(rf"process\.env\[\s*['\"]({_NAME})['\"]\s*\]{_NOT_WRITE}"))

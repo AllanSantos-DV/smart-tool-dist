@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.101 - beta
+
+- A model that refuses function tools while the gateway applies its default `reasoning_effort` (HTTP 400, as `gpt-6-luna` does on `/v1/chat/completions`) is asked again with `reasoning_effort` set to `none`, and the model is remembered, so the scope phase of an index no longer stops at a bare `Gateway HTTP 400`.
+- A failed gateway call now says why: the error carries the gateway's own message (one line, at most 300 characters, with tokens and user folders removed). A scope request the model refuses for any other reason (HTTP 400, 404, 413 or 422) no longer stops the index silently: the project status, the failed job and every keyword search made meanwhile ask the agent to set the scope through `project_manage action=scope`, with the refusal text, and the daemon log names the model.
+- A blocked update host is no longer silent: when the tray's npm check keeps failing for 10 minutes (the grace for a network still coming up after boot) it writes one `tray.log` line each time the error changes, `update check: npm has not answered for 10 min: <error>`, and keeps retrying every 5 minutes; a check that answers clears it. Still no notification.
+- `stack_trace` reads Go panic traces (`main.Serve(...)` or `main.(*Server).Serve(...)` followed by `\t/path/main.go:15 +0x1d`); `undocumented_env` reads C# `Environment.GetEnvironmentVariable("NAME")`; the code graph links the scripts a Java `new ProcessBuilder(...)` or `Runtime.getRuntime().exec(...)` and a Go `exec.Command(...)` start. Without such files every answer is the one given before.
+
 ## 0.9.100 - beta
 
 - `project_manage action=api_breaks languages=["java"]` and `["go"]` list the public methods of public Java types and the exported Go functions that were removed or re-signed since the last tag, with their callers.
